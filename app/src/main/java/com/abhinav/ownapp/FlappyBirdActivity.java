@@ -59,16 +59,20 @@ import java.util.Random;
 public class FlappyBirdActivity extends AppCompatActivity {
 
     private int themeState, highScore = 0, classicPlayed, classicBest, gooPlayed, gooBest, currentBestScore = 0, iconColor;
-    private boolean isVibrationEnabled = true, isSoundEnabled = true, isMusicEnabled = true, isLaunchLoading = true;
+    private int toggleOnBgColor, toggleOffBgColor, toggleOnIconColor, toggleOffIconColor;
+    private boolean isVibrationEnabled = true, isSoundEnabled = true, isMusicEnabled = true, isLaunchLoading = true, isGameOverExpanded = false, isPauseExpanded = false, wasPlayingBeforePause = false;
+    private float uiDensity = 1f;
     private SharedPreferences prefs;
-    private ValueAnimator hudWidthAnimator, hudTextAnimator;
-    private TextView tvCurrentScore, tvHighScore, tvFinalScore, tvTapToStart, tvGameOverTitle, tvNewHighScoreBanner, tvClassicStats, tvGooStats;
-    private LinearLayout scoreContainer, btnPause;
-    private RelativeLayout pauseOverlay, gameOverOverlay, characterSelectionOverlay, launchLoadingOverlay;
+    private ValueAnimator hudWidthAnimator, hudTextAnimator, pillMorphAnimator;
+    private GradientDrawable pillBgDrawable, soundToggleBg, musicToggleBg, vibToggleBg;
+    private TextView tvCurrentScore, tvHighScore, tvFinalScore, tvTapToStart, tvGameOverTitle, tvPauseTitle, tvNewHighScoreBanner, tvClassicStats, tvGooStats;
+    private LinearLayout scoreContainer, btnPause, gameOverExpandContent, pauseExpandContent;
+    private View menuBackdrop;
+    private RelativeLayout characterSelectionOverlay, launchLoadingOverlay;
     private FlappyGameEngine gameEngine;
     private FlappyAudioEngine audioEngine;
-    private FrameLayout pauseIconContainer, snapshotContainer;
-    private GameIconView pauseIconView;
+    private FrameLayout pauseIconContainer, snapshotContainer, btnToggleSound, btnToggleMusic, btnToggleVibration, btnQuitFromPause;
+    private GameIconView pauseIconView, soundIconView, musicIconView, vibIconView, exitPauseIconView;
     private ImageView ivDeathSnapshot, ivLoadingIcon;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -77,14 +81,14 @@ public class FlappyBirdActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_flappy_bird);
 
+        uiDensity = getResources().getDisplayMetrics().density;
+
         ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (v, windowInsets) -> {
             Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             View contentView = findViewById(android.R.id.content); if (contentView != null) contentView.setPadding(0, 0, 0, 0);
             View root = findViewById(R.id.flappyRoot); if (root != null) root.setPadding(insets.left, 0, insets.right, insets.bottom);
-            float density = getResources().getDisplayMetrics().density;
-            View topHud = findViewById(R.id.topHud); if (topHud != null) topHud.setPadding((int)(24*density), insets.top + (int)(16*density), (int)(16*density), (int)(12*density));
-            TextView[] headers = { findViewById(R.id.tvSelectTitle), findViewById(R.id.tvGameOverTitle), findViewById(R.id.tvPauseTitle) };
-            for (TextView tv : headers) if (tv != null) tv.setPadding(0, insets.top + (int)(32 * density), 0, (int)(24 * density));
+            View topHud = findViewById(R.id.topHud); if (topHud != null) topHud.setPadding((int)(16*uiDensity), insets.top + (int)(16*uiDensity), (int)(16*uiDensity), (int)(12*uiDensity));
+            TextView tvSel = findViewById(R.id.tvSelectTitle); if (tvSel != null) tvSel.setPadding(0, insets.top + (int)(32 * uiDensity), 0, (int)(24 * uiDensity));
             return WindowInsetsCompat.CONSUMED;
         });
 
@@ -103,14 +107,15 @@ public class FlappyBirdActivity extends AppCompatActivity {
 
         FrameLayout gameContainer = findViewById(R.id.gameContainer);
         btnPause = findViewById(R.id.btnPause); pauseIconContainer = findViewById(R.id.pauseIconContainer);
+        gameOverExpandContent = findViewById(R.id.gameOverExpandContent); pauseExpandContent = findViewById(R.id.pauseExpandContent); menuBackdrop = findViewById(R.id.menuBackdrop);
         tvCurrentScore = findViewById(R.id.tvCurrentScore); tvHighScore = findViewById(R.id.tvHighScore); tvFinalScore = findViewById(R.id.tvFinalScore); tvTapToStart = findViewById(R.id.tvTapToStart);
-        scoreContainer = findViewById(R.id.scoreContainer); tvGameOverTitle = findViewById(R.id.tvGameOverTitle); tvNewHighScoreBanner = findViewById(R.id.tvNewHighScoreBanner);
-        pauseOverlay = findViewById(R.id.pauseOverlay); gameOverOverlay = findViewById(R.id.gameOverOverlay); characterSelectionOverlay = findViewById(R.id.characterSelectionOverlay);
-        launchLoadingOverlay = findViewById(R.id.launchLoadingOverlay); ivLoadingIcon = findViewById(R.id.ivLoadingIcon);
+        scoreContainer = findViewById(R.id.scoreContainer); tvGameOverTitle = findViewById(R.id.tvGameOverTitle); tvPauseTitle = findViewById(R.id.tvPauseTitle); tvNewHighScoreBanner = findViewById(R.id.tvNewHighScoreBanner);
+        characterSelectionOverlay = findViewById(R.id.characterSelectionOverlay); launchLoadingOverlay = findViewById(R.id.launchLoadingOverlay); ivLoadingIcon = findViewById(R.id.ivLoadingIcon);
         if (characterSelectionOverlay != null) { characterSelectionOverlay.setClickable(true); characterSelectionOverlay.setFocusable(true); }
 
-        LinearLayout pauseCard = findViewById(R.id.pauseCard), gameOverCard = findViewById(R.id.gameOverCard), characterSelectionCard = findViewById(R.id.characterSelectionCard);
-        Button btnResume = findViewById(R.id.btnResume), btnRestart = findViewById(R.id.btnRestart), btnQuit = findViewById(R.id.btnQuit), btnQuitFromPause = findViewById(R.id.btnQuitFromPause), btnToggleVibration = findViewById(R.id.btnToggleVibration), btnToggleSound = findViewById(R.id.btnToggleSound), btnToggleMusic = findViewById(R.id.btnToggleMusic);
+        LinearLayout characterSelectionCard = findViewById(R.id.characterSelectionCard);
+        Button btnResume = findViewById(R.id.btnResume), btnRestart = findViewById(R.id.btnRestart), btnQuit = findViewById(R.id.btnQuit);
+        btnToggleSound = findViewById(R.id.btnToggleSound); btnToggleMusic = findViewById(R.id.btnToggleMusic); btnToggleVibration = findViewById(R.id.btnToggleVibration); btnQuitFromPause = findViewById(R.id.btnQuitFromPause);
         LinearLayout btnSelectClassic = findViewById(R.id.btnSelectClassic), btnSelectGoo = findViewById(R.id.btnSelectGoo);
         TextView tvSelectTitle = findViewById(R.id.tvSelectTitle), tvClassicTitle = findViewById(R.id.tvClassicTitle), tvGooTitle = findViewById(R.id.tvGooTitle);
         tvClassicStats = findViewById(R.id.tvClassicStats); tvGooStats = findViewById(R.id.tvGooStats);
@@ -119,21 +124,28 @@ public class FlappyBirdActivity extends AppCompatActivity {
         ImageView ivClassicPreview = findViewById(R.id.ivClassicPreview), ivGooPreview = findViewById(R.id.ivGooPreview);
         snapshotContainer = findViewById(R.id.snapshotContainer); ivDeathSnapshot = findViewById(R.id.ivDeathSnapshot);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            Button[] flatBtns = { btnResume, btnRestart, btnQuit, btnQuitFromPause, btnToggleVibration, btnToggleSound, btnToggleMusic };
-            for (Button b : flatBtns) if (b != null) { b.setStateListAnimator(null); b.setElevation(0); }
+        int bgColor, cardColor, textColor, subTextColor, pillQuitColor, playAgainColor, resumeColor, exitIconBgColor, pillBgColor, boxBgColor, snapStrokeColor;
+        if (themeState == 0) {
+            bgColor = Color.parseColor("#FFFFFF"); cardColor = Color.parseColor("#F3F4F6"); textColor = Color.parseColor("#1C1C1E"); subTextColor = Color.parseColor("#6B7280");
+            pillBgColor = Color.parseColor("#E5E5EA"); boxBgColor = Color.parseColor("#FFFFFF"); iconColor = Color.parseColor("#333333");
+            playAgainColor = Color.parseColor("#007AFF"); pillQuitColor = Color.parseColor("#FFFFFF"); resumeColor = Color.parseColor("#34C759"); exitIconBgColor = Color.parseColor("#FF3B30"); snapStrokeColor = Color.parseColor("#D1D1D6");
+            toggleOnBgColor = Color.parseColor("#007AFF"); toggleOnIconColor = Color.WHITE; toggleOffBgColor = Color.parseColor("#FFFFFF"); toggleOffIconColor = Color.parseColor("#8E8E93");
+        } else if (themeState == 1) {
+            bgColor = Color.parseColor("#1C1C1E"); cardColor = Color.parseColor("#2C2C2E"); textColor = Color.WHITE; subTextColor = Color.parseColor("#8E8E93");
+            pillBgColor = Color.parseColor("#2D313A"); boxBgColor = Color.parseColor("#D8E2FF"); iconColor = Color.parseColor("#001C3A");
+            playAgainColor = Color.parseColor("#4A90E2"); pillQuitColor = Color.parseColor("#3E434F"); resumeColor = Color.parseColor("#34C759"); exitIconBgColor = Color.parseColor("#FF453A"); snapStrokeColor = Color.parseColor("#3E434F");
+            toggleOnBgColor = Color.parseColor("#D8E2FF"); toggleOnIconColor = Color.parseColor("#001C3A"); toggleOffBgColor = Color.parseColor("#3E434F"); toggleOffIconColor = Color.parseColor("#9CA3AF");
+        } else {
+            bgColor = Color.parseColor("#000000"); cardColor = Color.parseColor("#111827"); textColor = Color.WHITE; subTextColor = Color.parseColor("#9CA3AF");
+            pillBgColor = Color.parseColor("#2D313A"); boxBgColor = Color.parseColor("#D8E2FF"); iconColor = Color.parseColor("#001C3A");
+            playAgainColor = Color.parseColor("#3B82F6"); pillQuitColor = Color.parseColor("#111827"); resumeColor = Color.parseColor("#22C55E"); exitIconBgColor = Color.parseColor("#EF4444"); snapStrokeColor = Color.parseColor("#1F2937");
+            toggleOnBgColor = Color.parseColor("#D8E2FF"); toggleOnIconColor = Color.parseColor("#001C3A"); toggleOffBgColor = Color.parseColor("#111827"); toggleOffIconColor = Color.parseColor("#6B7280");
         }
-
-        int bgColor, cardColor, textColor, subTextColor, quitBtnColor, pillBgColor, boxBgColor;
-        if (themeState == 0) { bgColor = Color.parseColor("#FFFFFF"); cardColor = Color.parseColor("#F3F4F6"); textColor = Color.parseColor("#1C1C1E"); subTextColor = Color.parseColor("#6B7280"); quitBtnColor = Color.parseColor("#E5E5EA"); pillBgColor = Color.parseColor("#E5E5EA"); boxBgColor = Color.parseColor("#FFFFFF"); iconColor = Color.parseColor("#333333");
-        } else if (themeState == 1) { bgColor = Color.parseColor("#1C1C1E"); cardColor = Color.parseColor("#2C2C2E"); textColor = Color.WHITE; subTextColor = Color.parseColor("#8E8E93"); quitBtnColor = Color.parseColor("#3A3A3C"); pillBgColor = Color.parseColor("#2D313A"); boxBgColor = Color.parseColor("#D8E2FF"); iconColor = Color.parseColor("#001C3A");
-        } else { bgColor = Color.parseColor("#000000"); cardColor = Color.parseColor("#111827"); textColor = Color.WHITE; subTextColor = Color.parseColor("#9CA3AF"); quitBtnColor = Color.parseColor("#2C2C2E"); pillBgColor = Color.parseColor("#2D313A"); boxBgColor = Color.parseColor("#D8E2FF"); iconColor = Color.parseColor("#001C3A"); }
 
         View root = findViewById(R.id.flappyRoot); root.setBackgroundColor(bgColor);
         if (tvCurrentScore != null) tvCurrentScore.setTextColor(textColor);
         if (tvHighScore != null) { tvHighScore.setTextColor(subTextColor); tvHighScore.setText("Best: " + highScore); }
         if (tvTapToStart != null) tvTapToStart.setTextColor(textColor);
-        TextView tvPauseTitle = findViewById(R.id.tvPauseTitle);
         if (tvPauseTitle != null) tvPauseTitle.setTextColor(textColor);
         if (tvGameOverTitle != null) tvGameOverTitle.setTextColor(textColor);
         if (tvFinalScore != null) tvFinalScore.setTextColor(textColor);
@@ -148,22 +160,66 @@ public class FlappyBirdActivity extends AppCompatActivity {
             if (ivGooPreview != null) ivGooPreview.setImageResource(getResources().getIdentifier("goobird5", "drawable", getPackageName()));
         } catch (Exception ignored) {}
 
-        if (btnQuit != null) { btnQuit.setBackgroundTintList(ColorStateList.valueOf(quitBtnColor)); btnQuit.setTextColor(textColor); }
-        if (btnQuitFromPause != null) { btnQuitFromPause.setBackgroundTintList(ColorStateList.valueOf(quitBtnColor)); btnQuitFromPause.setTextColor(textColor); }
+        applyButtonPill(btnRestart, playAgainColor, Color.WHITE);
+        applyButtonPill(btnQuit, pillQuitColor, textColor);
+        applyButtonPill(btnResume, resumeColor, Color.WHITE);
 
         if (btnPause != null) {
-            btnPause.setBackground(createPillShape(pillBgColor)); pauseIconContainer.setBackground(createBoxShape(boxBgColor));
+            pillBgDrawable = new GradientDrawable(); pillBgDrawable.setColor(pillBgColor); pillBgDrawable.setCornerRadius(26f * uiDensity);
+            btnPause.setBackground(pillBgDrawable);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) btnPause.setClipToOutline(true);
+            pauseIconContainer.setBackground(createBoxShape(boxBgColor));
             pauseIconView = new GameIconView(this); pauseIconContainer.addView(pauseIconView); pauseIconView.setIcon(GameIconView.ICON_PAUSE, iconColor);
+            pauseIconContainer.setOnClickListener(v -> {
+                if (isPauseExpanded) collapsePausePillToGame();
+                else if (!isGameOverExpanded && gameEngine != null && !gameEngine.isGameOver()) expandPillToPause();
+            });
         }
 
-        float density = getResources().getDisplayMetrics().density;
-        setupTopHeader(tvSelectTitle, characterSelectionOverlay, themeState, density);
-        setupTopHeader(tvGameOverTitle, gameOverOverlay, themeState, density);
-        setupTopHeader(tvPauseTitle, pauseOverlay, themeState, density);
+        // Embedded Pause Icon Toggle Buttons (Sound, Music, Vibration) & Exit Icon Button
+        if (btnToggleSound != null) {
+            soundToggleBg = createBoxShape(toggleOnBgColor); btnToggleSound.setBackground(soundToggleBg);
+            soundIconView = new GameIconView(this); btnToggleSound.addView(soundIconView);
+            updateToggleIconState(soundToggleBg, soundIconView, isSoundEnabled, GameIconView.ICON_SOUND_ON, GameIconView.ICON_SOUND_OFF);
+            btnToggleSound.setOnClickListener(v -> {
+                isSoundEnabled = !isSoundEnabled; prefs.edit().putBoolean("flappy_sound_enabled", isSoundEnabled).apply();
+                if (audioEngine != null) audioEngine.setSoundEnabled(isSoundEnabled);
+                updateToggleIconState(soundToggleBg, soundIconView, isSoundEnabled, GameIconView.ICON_SOUND_ON, GameIconView.ICON_SOUND_OFF);
+                pulseToggleTap(v);
+            });
+        }
+        if (btnToggleMusic != null) {
+            musicToggleBg = createBoxShape(toggleOnBgColor); btnToggleMusic.setBackground(musicToggleBg);
+            musicIconView = new GameIconView(this); btnToggleMusic.addView(musicIconView);
+            updateToggleIconState(musicToggleBg, musicIconView, isMusicEnabled, GameIconView.ICON_MUSIC_ON, GameIconView.ICON_MUSIC_OFF);
+            btnToggleMusic.setOnClickListener(v -> {
+                isMusicEnabled = !isMusicEnabled; prefs.edit().putBoolean("flappy_music_enabled", isMusicEnabled).apply();
+                if (audioEngine != null) audioEngine.setMusicEnabled(isMusicEnabled);
+                updateToggleIconState(musicToggleBg, musicIconView, isMusicEnabled, GameIconView.ICON_MUSIC_ON, GameIconView.ICON_MUSIC_OFF);
+                pulseToggleTap(v);
+            });
+        }
+        if (btnToggleVibration != null) {
+            vibToggleBg = createBoxShape(toggleOnBgColor); btnToggleVibration.setBackground(vibToggleBg);
+            vibIconView = new GameIconView(this); btnToggleVibration.addView(vibIconView);
+            updateToggleIconState(vibToggleBg, vibIconView, isVibrationEnabled, GameIconView.ICON_VIBRATION_ON, GameIconView.ICON_VIBRATION_OFF);
+            btnToggleVibration.setOnClickListener(v -> {
+                isVibrationEnabled = !isVibrationEnabled; prefs.edit().putBoolean("flappy_vibration_enabled", isVibrationEnabled).apply();
+                if (gameEngine != null) gameEngine.setVibrationEnabled(isVibrationEnabled);
+                updateToggleIconState(vibToggleBg, vibIconView, isVibrationEnabled, GameIconView.ICON_VIBRATION_ON, GameIconView.ICON_VIBRATION_OFF);
+                pulseToggleTap(v);
+            });
+        }
+        if (btnQuitFromPause != null) {
+            btnQuitFromPause.setBackground(createBoxShape(exitIconBgColor));
+            exitPauseIconView = new GameIconView(this); btnQuitFromPause.addView(exitPauseIconView);
+            exitPauseIconView.setIcon(GameIconView.ICON_EXIT, Color.WHITE);
+            btnQuitFromPause.setOnClickListener(v -> finish());
+        }
+
+        setupTopHeader(tvSelectTitle, characterSelectionOverlay, themeState, uiDensity);
 
         GradientDrawable gdCard = new GradientDrawable(); gdCard.setColor(cardColor); gdCard.setCornerRadius(60f);
-        if (pauseCard != null) { pauseCard.setBackground(gdCard); pauseCard.setPadding((int)(24*density), (int)(32*density), (int)(24*density), (int)(32*density)); }
-        if (gameOverCard != null) { gameOverCard.setBackground(gdCard); gameOverCard.setPadding((int)(24*density), (int)(32*density), (int)(24*density), (int)(32*density)); }
         if (characterSelectionCard != null) characterSelectionCard.setBackground(gdCard);
 
         GradientDrawable btnGd = new GradientDrawable(); btnGd.setColor(pillBgColor); btnGd.setCornerRadius(40f);
@@ -171,37 +227,8 @@ public class FlappyBirdActivity extends AppCompatActivity {
         if (btnSelectGoo != null) btnSelectGoo.setBackground(btnGd);
 
         if (snapshotContainer != null) {
-            ViewGroup.LayoutParams slp = snapshotContainer.getLayoutParams();
-            if (slp != null) { slp.width = (int)(100*density); slp.height = (int)(100*density); snapshotContainer.setLayoutParams(slp); }
-            GradientDrawable snapBg = new GradientDrawable(); snapBg.setColor(bgColor); snapBg.setCornerRadius(40f); snapBg.setStroke(8, quitBtnColor);
+            GradientDrawable snapBg = new GradientDrawable(); snapBg.setColor(bgColor); snapBg.setCornerRadius(16f * uiDensity); snapBg.setStroke((int)(2f * uiDensity), snapStrokeColor);
             snapshotContainer.setBackground(snapBg); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) snapshotContainer.setClipToOutline(true);
-        }
-
-        if (btnToggleVibration != null) {
-            btnToggleVibration.setText("Vibration: " + (isVibrationEnabled ? "ON" : "OFF"));
-            btnToggleVibration.setOnClickListener(v -> {
-                isVibrationEnabled = !isVibrationEnabled; prefs.edit().putBoolean("flappy_vibration_enabled", isVibrationEnabled).apply();
-                btnToggleVibration.setText("Vibration: " + (isVibrationEnabled ? "ON" : "OFF"));
-                if (gameEngine != null) gameEngine.setVibrationEnabled(isVibrationEnabled);
-            });
-        }
-
-        if (btnToggleSound != null) {
-            btnToggleSound.setText("Sound: " + (isSoundEnabled ? "ON" : "OFF"));
-            btnToggleSound.setOnClickListener(v -> {
-                isSoundEnabled = !isSoundEnabled; prefs.edit().putBoolean("flappy_sound_enabled", isSoundEnabled).apply();
-                btnToggleSound.setText("Sound: " + (isSoundEnabled ? "ON" : "OFF"));
-                if (audioEngine != null) audioEngine.setSoundEnabled(isSoundEnabled);
-            });
-        }
-
-        if (btnToggleMusic != null) {
-            btnToggleMusic.setText("Music: " + (isMusicEnabled ? "ON" : "OFF"));
-            btnToggleMusic.setOnClickListener(v -> {
-                isMusicEnabled = !isMusicEnabled; prefs.edit().putBoolean("flappy_music_enabled", isMusicEnabled).apply();
-                btnToggleMusic.setText("Music: " + (isMusicEnabled ? "ON" : "OFF"));
-                if (audioEngine != null) audioEngine.setMusicEnabled(isMusicEnabled);
-            });
         }
 
         gameEngine = new FlappyGameEngine(this, themeState, audioEngine); gameEngine.setVibrationEnabled(isVibrationEnabled); gameContainer.addView(gameEngine);
@@ -209,7 +236,7 @@ public class FlappyBirdActivity extends AppCompatActivity {
         if (btnSelectClassic != null) {
             btnSelectClassic.setOnClickListener(v -> {
                 if (characterSelectionOverlay != null) characterSelectionOverlay.setVisibility(View.GONE);
-                scoreContainer.setVisibility(View.GONE); tvTapToStart.setText("Tap to Fly"); tvTapToStart.setVisibility(View.VISIBLE);
+                resetPillImmediate("Tap to Fly");
                 currentBestScore = classicBest; if (tvHighScore != null) tvHighScore.setText("Best: " + currentBestScore);
                 if (gameEngine != null) gameEngine.setBirdType(0);
             });
@@ -218,7 +245,7 @@ public class FlappyBirdActivity extends AppCompatActivity {
         if (btnSelectGoo != null) {
             btnSelectGoo.setOnClickListener(v -> {
                 if (characterSelectionOverlay != null) characterSelectionOverlay.setVisibility(View.GONE);
-                scoreContainer.setVisibility(View.GONE); tvTapToStart.setText("Tap to Fly"); tvTapToStart.setVisibility(View.VISIBLE);
+                resetPillImmediate("Tap to Fly");
                 currentBestScore = gooBest; if (tvHighScore != null) tvHighScore.setText("Best: " + currentBestScore);
                 if (gameEngine != null) gameEngine.setBirdType(1);
             });
@@ -227,32 +254,30 @@ public class FlappyBirdActivity extends AppCompatActivity {
         gameEngine.setGameListener(new FlappyGameEngine.GameListener() {
             @Override public void onScoreUpdated(int score) { if (tvCurrentScore != null) tvCurrentScore.setText("Score: " + score); }
             @Override public void onGameOver(int finalScore, Bitmap snapshot, int type) {
-                int cBest = 0;
+                int cBest = 0; boolean isNewBest = false;
                 if (type == 0) {
                     classicPlayed++; prefs.edit().putInt("classic_played", classicPlayed).apply();
-                    if (finalScore > classicBest) { classicBest = finalScore; prefs.edit().putInt("classic_best", classicBest).apply(); if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(View.VISIBLE); }
-                    else if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(View.GONE);
+                    if (finalScore > classicBest) { classicBest = finalScore; prefs.edit().putInt("classic_best", classicBest).apply(); isNewBest = true; }
                     cBest = classicBest; if (tvClassicStats != null) tvClassicStats.setText("Played: " + classicPlayed + "\nBest: " + classicBest);
                 } else {
                     gooPlayed++; prefs.edit().putInt("goo_played", gooPlayed).apply();
-                    if (finalScore > gooBest) { gooBest = finalScore; prefs.edit().putInt("goo_best", gooBest).apply(); if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(View.VISIBLE); }
-                    else if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(View.GONE);
+                    if (finalScore > gooBest) { gooBest = finalScore; prefs.edit().putInt("goo_best", gooBest).apply(); isNewBest = true; }
                     cBest = gooBest; if (tvGooStats != null) tvGooStats.setText("Played: " + gooPlayed + "\nBest: " + gooBest);
                 }
                 currentBestScore = cBest; if (tvHighScore != null) tvHighScore.setText("Best: " + cBest);
+                if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(isNewBest ? View.VISIBLE : View.GONE);
                 if (snapshot != null && ivDeathSnapshot != null && snapshotContainer != null) { ivDeathSnapshot.setImageBitmap(snapshot); snapshotContainer.setVisibility(View.VISIBLE); }
                 else if (snapshotContainer != null) snapshotContainer.setVisibility(View.GONE);
                 if (tvFinalScore != null) tvFinalScore.setText("Score: " + finalScore);
-                showOverlaySmoothly(gameOverOverlay); fadeOutHudSmoothly(btnPause);
+                expandPillToGameOver();
             }
             @Override public void onGameStarted() {
-                if (hudWidthAnimator != null) hudWidthAnimator.cancel();
-                if (hudTextAnimator != null) hudTextAnimator.cancel();
+                cancelPillAnimators();
                 if (tvTapToStart != null && tvTapToStart.getVisibility() == View.VISIBLE) {
                     final int startWidth = btnPause.getWidth();
                     tvTapToStart.setVisibility(View.GONE); scoreContainer.setVisibility(View.VISIBLE); tvCurrentScore.setText("Score: 0"); tvHighScore.setText("Best: " + currentBestScore);
                     ViewGroup.LayoutParams tempLp = btnPause.getLayoutParams(); tempLp.width = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(tempLp);
-                    btnPause.measure(View.MeasureSpec.makeMeasureSpec(((View)btnPause.getParent()).getWidth(), View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(((View)btnPause.getParent()).getHeight(), View.MeasureSpec.AT_MOST));
+                    btnPause.measure(View.MeasureSpec.makeMeasureSpec(((View)btnPause.getParent()).getWidth(), View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec((int)(52 * uiDensity), View.MeasureSpec.EXACTLY));
                     final int targetWidth = btnPause.getMeasuredWidth();
                     tempLp.width = startWidth; btnPause.setLayoutParams(tempLp);
                     tvTapToStart.setVisibility(View.VISIBLE); scoreContainer.setVisibility(View.GONE); scoreContainer.setAlpha(1f);
@@ -280,53 +305,279 @@ public class FlappyBirdActivity extends AppCompatActivity {
             }
         });
 
-        if (btnPause != null) btnPause.setOnClickListener(v -> { gameEngine.pauseGame(); pauseIconView.setIcon(GameIconView.ICON_PLAY, iconColor); showOverlaySmoothly(pauseOverlay); fadeOutHudSmoothly(btnPause); });
-        if (btnResume != null) btnResume.setOnClickListener(v -> { hideOverlaySmoothly(pauseOverlay); fadeInHudSmoothly(btnPause); pauseIconView.setIcon(GameIconView.ICON_PAUSE, iconColor); gameEngine.resumeGame(); });
-        if (btnRestart != null) btnRestart.setOnClickListener(v -> {
-            hideOverlaySmoothly(gameOverOverlay);
-            if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(View.GONE);
-            if (hudWidthAnimator != null) hudWidthAnimator.cancel();
-            if (hudTextAnimator != null) hudTextAnimator.cancel();
-            if (scoreContainer != null && scoreContainer.getVisibility() == View.VISIBLE) {
-                final int startWidth = btnPause.getWidth();
-                scoreContainer.setVisibility(View.GONE); tvTapToStart.setText("Tap to Fly"); tvTapToStart.setVisibility(View.VISIBLE);
-                ViewGroup.LayoutParams tempLp = btnPause.getLayoutParams(); tempLp.width = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(tempLp);
-                btnPause.measure(View.MeasureSpec.makeMeasureSpec(((View)btnPause.getParent()).getWidth(), View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(((View)btnPause.getParent()).getHeight(), View.MeasureSpec.AT_MOST));
-                final int targetWidth = btnPause.getMeasuredWidth();
-                tempLp.width = startWidth; btnPause.setLayoutParams(tempLp); scoreContainer.setVisibility(View.VISIBLE); tvTapToStart.setVisibility(View.GONE);
-
-                final String tapStr = "Tap to Fly", rawCurScore = tvCurrentScore.getText().toString(), curScoreStr = rawCurScore.isEmpty() ? "Score: 0" : rawCurScore, bestScoreStr = "Best: " + currentBestScore;
-                hudWidthAnimator = ValueAnimator.ofInt(startWidth, targetWidth);
-                hudWidthAnimator.addUpdateListener(a -> { ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = (Integer) a.getAnimatedValue(); btnPause.setLayoutParams(lp); });
-                hudWidthAnimator.addListener(new AnimatorListenerAdapter() { @Override public void onAnimationEnd(Animator a) { ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp); } });
-                hudWidthAnimator.setDuration(400); hudWidthAnimator.setInterpolator(new DecelerateInterpolator());
-
-                hudTextAnimator = ValueAnimator.ofFloat(0f, 1f);
-                hudTextAnimator.addUpdateListener(anim -> {
-                    float fraction = anim.getAnimatedFraction();
-                    if (fraction < 0.4f) {
-                        float ef = 1f - (fraction / 0.4f);
-                        tvCurrentScore.setText(curScoreStr.substring(0, Math.max(0, Math.min((int)(curScoreStr.length() * ef), curScoreStr.length()))));
-                        tvHighScore.setText(bestScoreStr.substring(0, Math.max(0, Math.min((int)(bestScoreStr.length() * ef), bestScoreStr.length()))));
-                    } else {
-                        if (scoreContainer.getVisibility() == View.VISIBLE) { scoreContainer.setVisibility(View.GONE); tvTapToStart.setVisibility(View.VISIBLE); }
-                        float tf = (fraction - 0.4f) / 0.6f;
-                        tvTapToStart.setText(tapStr.substring(0, Math.max(0, Math.min((int)(tapStr.length() * tf), tapStr.length()))));
-                    }
-                });
-                hudTextAnimator.addListener(new AnimatorListenerAdapter() { @Override public void onAnimationEnd(Animator a) { tvCurrentScore.setText("Score: 0"); tvHighScore.setText(bestScoreStr); tvTapToStart.setText(tapStr); scoreContainer.setVisibility(View.GONE); tvTapToStart.setVisibility(View.VISIBLE); } });
-                hudTextAnimator.setDuration(400); hudWidthAnimator.start(); hudTextAnimator.start();
-            } else {
-                if (scoreContainer != null) scoreContainer.setVisibility(View.GONE);
-                if (tvTapToStart != null) { tvTapToStart.setText("Tap to Fly"); tvTapToStart.setVisibility(View.VISIBLE); }
-                if (tvCurrentScore != null) tvCurrentScore.setText("Score: 0");
-            }
-            fadeInHudSmoothly(btnPause); if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_PAUSE, iconColor); gameEngine.resetGame();
+        if (btnPause != null) btnPause.setOnClickListener(v -> {
+            if (isGameOverExpanded || isPauseExpanded || (gameEngine != null && gameEngine.isGameOver())) return;
+            expandPillToPause();
         });
+        if (btnResume != null) btnResume.setOnClickListener(v -> collapsePausePillToGame());
+        if (btnRestart != null) btnRestart.setOnClickListener(v -> collapseGameOverPillToStart());
         if (btnQuit != null) btnQuit.setOnClickListener(v -> finish());
-        if (btnQuitFromPause != null) btnQuitFromPause.setOnClickListener(v -> finish());
 
         startLaunchLoadingAnimation(bgColor);
+    }
+
+    private void updateToggleIconState(GradientDrawable bg, GameIconView icon, boolean enabled, int onType, int offType) {
+        if (bg != null) bg.setColor(enabled ? toggleOnBgColor : toggleOffBgColor);
+        if (icon != null) icon.setIcon(enabled ? onType : offType, enabled ? toggleOnIconColor : toggleOffIconColor);
+    }
+
+    private void pulseToggleTap(View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.animate().scaleX(0.90f).scaleY(0.90f).setDuration(75).withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(140).setInterpolator(new OvershootInterpolator(1.2f)).start()).start();
+    }
+
+    private void applyButtonPill(Button btn, int bgColor, int txtColor) {
+        if (btn == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) { btn.setStateListAnimator(null); btn.setElevation(0); }
+        btn.setBackground(createPillShape(bgColor));
+        btn.setBackgroundTintList(null);
+        ViewCompat.setBackgroundTintList(btn, null);
+        btn.setTextColor(txtColor);
+    }
+
+    private void cancelPillAnimators() {
+        if (hudWidthAnimator != null) { hudWidthAnimator.cancel(); hudWidthAnimator = null; }
+        if (hudTextAnimator != null) { hudTextAnimator.cancel(); hudTextAnimator = null; }
+        if (pillMorphAnimator != null) { pillMorphAnimator.cancel(); pillMorphAnimator = null; }
+        if (btnPause != null) { btnPause.animate().cancel(); btnPause.setScaleX(1f); btnPause.setScaleY(1f); }
+        if (gameOverExpandContent != null) gameOverExpandContent.animate().cancel();
+        if (pauseExpandContent != null) pauseExpandContent.animate().cancel();
+    }
+
+    private void resetPillImmediate(String tapText) {
+        cancelPillAnimators();
+        isGameOverExpanded = false; isPauseExpanded = false; wasPlayingBeforePause = false;
+        if (menuBackdrop != null) menuBackdrop.setVisibility(View.GONE);
+        if (gameOverExpandContent != null) { gameOverExpandContent.setVisibility(View.GONE); gameOverExpandContent.setAlpha(0f); }
+        if (pauseExpandContent != null) { pauseExpandContent.setVisibility(View.GONE); pauseExpandContent.setAlpha(0f); }
+        if (tvGameOverTitle != null) tvGameOverTitle.setVisibility(View.GONE);
+        if (tvPauseTitle != null) tvPauseTitle.setVisibility(View.GONE);
+        if (scoreContainer != null) scoreContainer.setVisibility(View.GONE);
+        if (tvTapToStart != null) { tvTapToStart.setText(tapText); tvTapToStart.setVisibility(View.VISIBLE); }
+        if (tvCurrentScore != null) tvCurrentScore.setText("Score: 0");
+        if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_PAUSE, iconColor);
+        if (btnPause != null) {
+            ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; lp.height = (int)(52 * uiDensity); btnPause.setLayoutParams(lp);
+            if (pillBgDrawable != null) pillBgDrawable.setCornerRadius(26f * uiDensity);
+            btnPause.setAlpha(1f); btnPause.setVisibility(View.VISIBLE); btnPause.setClickable(true);
+        }
+    }
+
+    private int computeExpandedPillWidth() {
+        int parentW = (btnPause != null && btnPause.getParent() instanceof View) ? ((View) btnPause.getParent()).getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int availW = Math.max((int)(240 * uiDensity), parentW - (int)(32 * uiDensity));
+        return Math.min((int)(284 * uiDensity), availW);
+    }
+
+    private void expandPillToPause() {
+        if (btnPause == null || pauseExpandContent == null) return;
+        cancelPillAnimators();
+        wasPlayingBeforePause = (gameEngine != null && gameEngine.isPlaying());
+        if (gameEngine != null) gameEngine.pauseGame();
+        isPauseExpanded = true; isGameOverExpanded = false;
+        btnPause.setClickable(false); btnPause.setVisibility(View.VISIBLE); btnPause.setAlpha(1f);
+        showOverlaySmoothly(menuBackdrop);
+
+        final int startW = btnPause.getWidth() > 0 ? btnPause.getWidth() : (int)(160 * uiDensity);
+        final int startH = btnPause.getHeight() > 0 ? btnPause.getHeight() : (int)(52 * uiDensity);
+        final int targetW = computeExpandedPillWidth();
+
+        if (tvTapToStart != null) tvTapToStart.setVisibility(View.GONE);
+        if (scoreContainer != null) scoreContainer.setVisibility(View.GONE);
+        if (tvGameOverTitle != null) tvGameOverTitle.setVisibility(View.GONE);
+        if (gameOverExpandContent != null) gameOverExpandContent.setVisibility(View.GONE);
+        if (tvPauseTitle != null) { tvPauseTitle.setText("Paused"); tvPauseTitle.setVisibility(View.VISIBLE); tvPauseTitle.setAlpha(0f); }
+        pauseExpandContent.setVisibility(View.VISIBLE); pauseExpandContent.setAlpha(0f); pauseExpandContent.setTranslationY(10f * uiDensity);
+
+        btnPause.measure(View.MeasureSpec.makeMeasureSpec(targetW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        final int targetH = Math.max(startH, btnPause.getMeasuredHeight());
+        ViewGroup.LayoutParams initLp = btnPause.getLayoutParams(); initLp.width = startW; initLp.height = startH; btnPause.setLayoutParams(initLp);
+
+        btnPause.animate().scaleX(0.93f).scaleY(0.93f).setDuration(85).setInterpolator(new DecelerateInterpolator()).withEndAction(() -> {
+            if (isFinishing() || isDestroyed() || !isPauseExpanded) return;
+            if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_PLAY, iconColor);
+            if (tvPauseTitle != null) tvPauseTitle.animate().alpha(1f).setDuration(220).start();
+            btnPause.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(new OvershootInterpolator(0.9f)).start();
+
+            pillMorphAnimator = ValueAnimator.ofFloat(0f, 1f);
+            pillMorphAnimator.setDuration(350);
+            pillMorphAnimator.setInterpolator(new DecelerateInterpolator(1.65f));
+            pillMorphAnimator.addUpdateListener(anim -> {
+                float f = (Float) anim.getAnimatedValue();
+                ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+                lp.width = (int)(startW + (targetW - startW) * f);
+                lp.height = (int)(startH + (targetH - startH) * f);
+                btnPause.setLayoutParams(lp);
+                if (pillBgDrawable != null) pillBgDrawable.setCornerRadius((26f - 6f * f) * uiDensity);
+                float contentAlpha = Math.max(0f, Math.min(1f, (f - 0.28f) / 0.72f));
+                pauseExpandContent.setAlpha(contentAlpha);
+                pauseExpandContent.setTranslationY((1f - contentAlpha) * 10f * uiDensity);
+            });
+            pillMorphAnimator.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator a) {
+                    if (!isPauseExpanded) return;
+                    ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = targetW; lp.height = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp);
+                    if (pillBgDrawable != null) pillBgDrawable.setCornerRadius(20f * uiDensity);
+                    pauseExpandContent.setAlpha(1f); pauseExpandContent.setTranslationY(0f);
+                    if (tvPauseTitle != null) tvPauseTitle.setAlpha(1f);
+                }
+            });
+            pillMorphAnimator.start();
+        }).start();
+    }
+
+    private void collapsePausePillToGame() {
+        if (btnPause == null) { if (gameEngine != null && !gameEngine.isGameOver()) gameEngine.resumeGame(); return; }
+        cancelPillAnimators();
+        isPauseExpanded = false;
+        hideOverlaySmoothly(menuBackdrop);
+
+        final int startW = btnPause.getWidth(), startH = btnPause.getHeight(), targetH = (int)(52 * uiDensity);
+        final boolean resumeFlight = wasPlayingBeforePause;
+        final View restoreView = resumeFlight ? scoreContainer : tvTapToStart;
+
+        // If the game hadn't started yet, clear paused immediately so "Tap to Fly" works right away
+        if (!resumeFlight && gameEngine != null && !gameEngine.isGameOver()) gameEngine.resumeGame();
+
+        if (pauseExpandContent != null) { pauseExpandContent.setAlpha(0f); pauseExpandContent.setVisibility(View.GONE); }
+        if (tvPauseTitle != null) tvPauseTitle.setVisibility(View.GONE);
+        if (scoreContainer != null) scoreContainer.setVisibility(resumeFlight ? View.VISIBLE : View.GONE);
+        if (tvTapToStart != null) tvTapToStart.setVisibility(resumeFlight ? View.GONE : View.VISIBLE);
+        if (restoreView != null) restoreView.setAlpha(0f);
+        if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_PAUSE, iconColor);
+
+        ViewGroup.LayoutParams mLp = btnPause.getLayoutParams(); mLp.width = ViewGroup.LayoutParams.WRAP_CONTENT; mLp.height = targetH; btnPause.setLayoutParams(mLp);
+        int parentW = (btnPause.getParent() instanceof View) ? ((View) btnPause.getParent()).getWidth() : getResources().getDisplayMetrics().widthPixels;
+        btnPause.measure(View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(targetH, View.MeasureSpec.EXACTLY));
+        final int targetW = Math.max((int)(120 * uiDensity), btnPause.getMeasuredWidth());
+        mLp.width = startW; mLp.height = startH; btnPause.setLayoutParams(mLp);
+
+        pillMorphAnimator = ValueAnimator.ofFloat(0f, 1f);
+        pillMorphAnimator.setDuration(280);
+        pillMorphAnimator.setInterpolator(new DecelerateInterpolator(1.6f));
+        pillMorphAnimator.addUpdateListener(anim -> {
+            float f = (Float) anim.getAnimatedValue();
+            ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+            lp.width = (int)(startW + (targetW - startW) * f);
+            lp.height = (int)(startH + (targetH - startH) * f);
+            btnPause.setLayoutParams(lp);
+            if (pillBgDrawable != null) pillBgDrawable.setCornerRadius((20f + 6f * f) * uiDensity);
+            if (restoreView != null) restoreView.setAlpha(Math.max(0f, Math.min(1f, (f - 0.32f) / 0.68f)));
+        });
+        pillMorphAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator a) {
+                if (isPauseExpanded || isGameOverExpanded) return;
+                ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; lp.height = targetH; btnPause.setLayoutParams(lp);
+                if (pillBgDrawable != null) pillBgDrawable.setCornerRadius(26f * uiDensity);
+                if (restoreView != null) restoreView.setAlpha(1f);
+                btnPause.setClickable(true);
+                if (gameEngine != null && !gameEngine.isGameOver()) gameEngine.resumeGame();
+            }
+        });
+        pillMorphAnimator.start();
+    }
+
+    private void expandPillToGameOver() {
+        if (btnPause == null || gameOverExpandContent == null) return;
+        cancelPillAnimators();
+        isGameOverExpanded = true; isPauseExpanded = false;
+        btnPause.setClickable(false); btnPause.setVisibility(View.VISIBLE); btnPause.setAlpha(1f);
+        showOverlaySmoothly(menuBackdrop);
+
+        final int startW = btnPause.getWidth() > 0 ? btnPause.getWidth() : (int)(160 * uiDensity);
+        final int startH = btnPause.getHeight() > 0 ? btnPause.getHeight() : (int)(52 * uiDensity);
+        final int targetW = computeExpandedPillWidth();
+
+        if (tvTapToStart != null) tvTapToStart.setVisibility(View.GONE);
+        if (scoreContainer != null) scoreContainer.setVisibility(View.GONE);
+        if (tvPauseTitle != null) tvPauseTitle.setVisibility(View.GONE);
+        if (pauseExpandContent != null) pauseExpandContent.setVisibility(View.GONE);
+        if (tvGameOverTitle != null) { tvGameOverTitle.setText("Game Over"); tvGameOverTitle.setVisibility(View.VISIBLE); tvGameOverTitle.setAlpha(0f); }
+        gameOverExpandContent.setVisibility(View.VISIBLE); gameOverExpandContent.setAlpha(0f); gameOverExpandContent.setTranslationY(10f * uiDensity);
+
+        btnPause.measure(View.MeasureSpec.makeMeasureSpec(targetW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        final int targetH = Math.max(startH, btnPause.getMeasuredHeight());
+        ViewGroup.LayoutParams initLp = btnPause.getLayoutParams(); initLp.width = startW; initLp.height = startH; btnPause.setLayoutParams(initLp);
+
+        btnPause.animate().scaleX(0.93f).scaleY(0.93f).setDuration(85).setInterpolator(new DecelerateInterpolator()).withEndAction(() -> {
+            if (isFinishing() || isDestroyed() || !isGameOverExpanded) return;
+            if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_GAME_OVER, iconColor);
+            if (tvGameOverTitle != null) tvGameOverTitle.animate().alpha(1f).setDuration(220).start();
+            btnPause.animate().scaleX(1f).scaleY(1f).setDuration(340).setInterpolator(new OvershootInterpolator(0.9f)).start();
+
+            pillMorphAnimator = ValueAnimator.ofFloat(0f, 1f);
+            pillMorphAnimator.setDuration(380);
+            pillMorphAnimator.setInterpolator(new DecelerateInterpolator(1.65f));
+            pillMorphAnimator.addUpdateListener(anim -> {
+                float f = (Float) anim.getAnimatedValue();
+                ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+                lp.width = (int)(startW + (targetW - startW) * f);
+                lp.height = (int)(startH + (targetH - startH) * f);
+                btnPause.setLayoutParams(lp);
+                if (pillBgDrawable != null) pillBgDrawable.setCornerRadius((26f - 6f * f) * uiDensity);
+                float contentAlpha = Math.max(0f, Math.min(1f, (f - 0.30f) / 0.70f));
+                gameOverExpandContent.setAlpha(contentAlpha);
+                gameOverExpandContent.setTranslationY((1f - contentAlpha) * 10f * uiDensity);
+            });
+            pillMorphAnimator.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator a) {
+                    if (!isGameOverExpanded) return;
+                    ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = targetW; lp.height = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp);
+                    if (pillBgDrawable != null) pillBgDrawable.setCornerRadius(20f * uiDensity);
+                    gameOverExpandContent.setAlpha(1f); gameOverExpandContent.setTranslationY(0f);
+                    if (tvGameOverTitle != null) tvGameOverTitle.setAlpha(1f);
+                }
+            });
+            pillMorphAnimator.start();
+        }).start();
+    }
+
+    private void collapseGameOverPillToStart() {
+        if (btnPause == null) { if (gameEngine != null) gameEngine.resetGame(); return; }
+        cancelPillAnimators();
+        isGameOverExpanded = false;
+        hideOverlaySmoothly(menuBackdrop);
+        if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(View.GONE);
+
+        final int startW = btnPause.getWidth(), startH = btnPause.getHeight(), targetH = (int)(52 * uiDensity);
+
+        if (gameOverExpandContent != null) { gameOverExpandContent.setAlpha(0f); gameOverExpandContent.setVisibility(View.GONE); }
+        if (tvGameOverTitle != null) tvGameOverTitle.setVisibility(View.GONE);
+        if (scoreContainer != null) scoreContainer.setVisibility(View.GONE);
+        if (tvCurrentScore != null) tvCurrentScore.setText("Score: 0");
+        if (tvHighScore != null) tvHighScore.setText("Best: " + currentBestScore);
+        if (tvTapToStart != null) { tvTapToStart.setText("Tap to Fly"); tvTapToStart.setVisibility(View.VISIBLE); tvTapToStart.setAlpha(0f); }
+        if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_PAUSE, iconColor);
+
+        ViewGroup.LayoutParams mLp = btnPause.getLayoutParams(); mLp.width = ViewGroup.LayoutParams.WRAP_CONTENT; mLp.height = targetH; btnPause.setLayoutParams(mLp);
+        int parentW = (btnPause.getParent() instanceof View) ? ((View) btnPause.getParent()).getWidth() : getResources().getDisplayMetrics().widthPixels;
+        btnPause.measure(View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(targetH, View.MeasureSpec.EXACTLY));
+        final int targetW = Math.max((int)(120 * uiDensity), btnPause.getMeasuredWidth());
+        mLp.width = startW; mLp.height = startH; btnPause.setLayoutParams(mLp);
+
+        pillMorphAnimator = ValueAnimator.ofFloat(0f, 1f);
+        pillMorphAnimator.setDuration(300);
+        pillMorphAnimator.setInterpolator(new DecelerateInterpolator(1.6f));
+        pillMorphAnimator.addUpdateListener(anim -> {
+            float f = (Float) anim.getAnimatedValue();
+            ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+            lp.width = (int)(startW + (targetW - startW) * f);
+            lp.height = (int)(startH + (targetH - startH) * f);
+            btnPause.setLayoutParams(lp);
+            if (pillBgDrawable != null) pillBgDrawable.setCornerRadius((20f + 6f * f) * uiDensity);
+            if (tvTapToStart != null) tvTapToStart.setAlpha(Math.max(0f, Math.min(1f, (f - 0.35f) / 0.65f)));
+        });
+        pillMorphAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator a) {
+                ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; lp.height = targetH; btnPause.setLayoutParams(lp);
+                if (pillBgDrawable != null) pillBgDrawable.setCornerRadius(26f * uiDensity);
+                if (tvTapToStart != null) tvTapToStart.setAlpha(1f);
+                btnPause.setClickable(true);
+            }
+        });
+        pillMorphAnimator.start();
+        if (gameEngine != null) gameEngine.resetGame();
     }
 
     private void startLaunchLoadingAnimation(int splashBgColor) {
@@ -385,28 +636,27 @@ public class FlappyBirdActivity extends AppCompatActivity {
     @Override protected void onResume() { super.onResume(); if (!isLaunchLoading) applySeamlessStatusBar(); if (audioEngine != null) audioEngine.onHostResume(); }
     @Override protected void onPause() {
         super.onPause(); if (audioEngine != null) audioEngine.onHostPause();
-        if (pauseOverlay != null) { boolean isPauseMenuVisible = (pauseOverlay.getVisibility() == View.VISIBLE); if (gameEngine != null && gameEngine.isPlaying() && !gameEngine.isGameOver() && !isPauseMenuVisible) { if (btnPause != null) btnPause.performClick(); } }
+        if (gameEngine != null && gameEngine.isPlaying() && !gameEngine.isGameOver() && !isGameOverExpanded && !isPauseExpanded) expandPillToPause();
     }
-    @Override protected void onDestroy() { super.onDestroy(); if (audioEngine != null) audioEngine.release(); }
+    @Override protected void onDestroy() { super.onDestroy(); cancelPillAnimators(); if (audioEngine != null) audioEngine.release(); }
 
     @Override public void onBackPressed() {
         if (launchLoadingOverlay != null && launchLoadingOverlay.getVisibility() == View.VISIBLE) { finish(); return; }
         if (characterSelectionOverlay != null && characterSelectionOverlay.getVisibility() == View.VISIBLE) { finish(); return; }
-        if (gameOverOverlay != null && gameOverOverlay.getVisibility() == View.VISIBLE) { finish(); return; }
-        if (pauseOverlay != null && pauseOverlay.getVisibility() == View.VISIBLE) { finish(); return; }
-        if (gameEngine != null && gameEngine.isPlaying() && !gameEngine.isGameOver()) { if (btnPause != null) { btnPause.performClick(); return; } }
+        if (isGameOverExpanded || isPauseExpanded) { finish(); return; }
+        if (gameEngine != null && gameEngine.isPlaying() && !gameEngine.isGameOver()) { expandPillToPause(); return; }
         super.onBackPressed();
     }
 
-    private void showOverlaySmoothly(View overlay) { if (overlay == null) return; overlay.setAlpha(0f); overlay.setVisibility(View.VISIBLE); overlay.animate().alpha(1f).setDuration(250).start(); }
-    private void hideOverlaySmoothly(View overlay) { if (overlay == null) return; overlay.animate().alpha(0f).setDuration(250).withEndAction(() -> overlay.setVisibility(View.GONE)).start(); }
-    private void fadeOutHudSmoothly(View hudView) { if (hudView != null) hudView.animate().alpha(0f).setDuration(250).withEndAction(() -> hudView.setVisibility(View.INVISIBLE)).start(); }
-    private void fadeInHudSmoothly(View hudView) { if (hudView != null) { hudView.setAlpha(0f); hudView.setVisibility(View.VISIBLE); hudView.animate().alpha(1f).setDuration(250).start(); } }
+    private void showOverlaySmoothly(View overlay) { if (overlay == null) return; overlay.animate().cancel(); overlay.setClickable(true); overlay.setAlpha(0f); overlay.setVisibility(View.VISIBLE); overlay.animate().alpha(1f).setDuration(250).start(); }
+    private void hideOverlaySmoothly(View overlay) { if (overlay == null) return; overlay.animate().cancel(); overlay.setClickable(false); overlay.animate().alpha(0f).setDuration(250).withEndAction(() -> overlay.setVisibility(View.GONE)).start(); }
     @Override public void finish() { super.finish(); overridePendingTransition(0, android.R.anim.fade_out); }
     private GradientDrawable createPillShape(int color) { GradientDrawable shape = new GradientDrawable(); shape.setColor(color); shape.setCornerRadius(1000f); return shape; }
     private GradientDrawable createBoxShape(int color) { GradientDrawable shape = new GradientDrawable(); shape.setColor(color); shape.setCornerRadius(30f); return shape; }
-    @Override public void onConfigurationChanged(@NonNull Configuration newConfig) { super.onConfigurationChanged(newConfig); applySeamlessStatusBar(); }
-
+    @Override public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig); applySeamlessStatusBar();
+        if ((isGameOverExpanded || isPauseExpanded) && btnPause != null) btnPause.post(() -> { ViewGroup.LayoutParams lp = btnPause.getLayoutParams(); lp.width = computeExpandedPillWidth(); lp.height = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp); });
+    }
     public static class FlappyAudioEngine {
         private static final int SAMPLE_RATE = 44100;
         private volatile boolean soundEnabled = true, musicEnabled = true, hostActive = false, introFinished = false, released = false, pcmReady = false;
@@ -640,15 +890,76 @@ public class FlappyBirdActivity extends AppCompatActivity {
     }
 
     public static class GameIconView extends View {
-        public static final int ICON_PAUSE = 0, ICON_PLAY = 1;
-        private int iconType = ICON_PAUSE; private Paint paint;
-        public GameIconView(Context context) { super(context); init(); }
-        private void init() { paint = new Paint(Paint.ANTI_ALIAS_FLAG); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(4.5f); paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND); }
+        public static final int ICON_PAUSE = 0, ICON_PLAY = 1, ICON_GAME_OVER = 2, ICON_SOUND_ON = 3, ICON_SOUND_OFF = 4, ICON_MUSIC_ON = 5, ICON_MUSIC_OFF = 6, ICON_VIBRATION_ON = 7, ICON_VIBRATION_OFF = 8, ICON_EXIT = 9;
+        private int iconType = ICON_PAUSE;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path iconPath = new Path();
+        private final RectF iconRect = new RectF();
+        public GameIconView(Context context) { super(context); paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND); }
         public void setIcon(int type, int color) { this.iconType = type; paint.setColor(color); invalidate(); }
         @Override protected void onDraw(Canvas canvas) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            if (iconType == ICON_PAUSE) { paint.setStyle(Paint.Style.FILL); canvas.drawRoundRect(cx - 7f, cy - 8f, cx - 2f, cy + 8f, 3f, 3f, paint); canvas.drawRoundRect(cx + 2f, cy - 8f, cx + 7f, cy + 8f, 3f, 3f, paint); }
-            else if (iconType == ICON_PLAY) { paint.setStyle(Paint.Style.FILL); Path p = new Path(); p.moveTo(cx - 4f, cy - 9f); p.lineTo(cx + 7f, cy); p.lineTo(cx - 4f, cy + 9f); p.close(); canvas.drawPath(p, paint); }
+            float w = getWidth(), h = getHeight(), cx = w * 0.5f, cy = h * 0.5f, s = Math.min(w, h) * 0.25f;
+            float strokeW = Math.max(4.2f, s * 0.22f);
+            if (iconType == ICON_PAUSE) {
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(cx - 7f, cy - 8f, cx - 2f, cy + 8f, 3f, 3f, paint);
+                canvas.drawRoundRect(cx + 2f, cy - 8f, cx + 7f, cy + 8f, 3f, 3f, paint);
+            } else if (iconType == ICON_PLAY) {
+                paint.setStyle(Paint.Style.FILL); iconPath.reset();
+                iconPath.moveTo(cx - 4f, cy - 9f); iconPath.lineTo(cx + 7f, cy); iconPath.lineTo(cx - 4f, cy + 9f); iconPath.close();
+                canvas.drawPath(iconPath, paint);
+            } else if (iconType == ICON_GAME_OVER) {
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(strokeW); iconPath.reset();
+                iconPath.moveTo(cx - s * 1.02f, cy - s * 0.64f); iconPath.lineTo(cx - s * 0.28f, cy - s * 0.24f); iconPath.lineTo(cx - s * 1.02f, cy + s * 0.12f);
+                iconPath.moveTo(cx + s * 1.02f, cy - s * 0.64f); iconPath.lineTo(cx + s * 0.28f, cy - s * 0.24f); iconPath.lineTo(cx + s * 1.02f, cy + s * 0.12f);
+                float mx = cx - s * 0.92f, my = cy + s * 0.64f, seg = (s * 1.84f) * 0.25f, amp = s * 0.24f;
+                iconPath.moveTo(mx, my); iconPath.quadTo(mx + seg * 0.5f, my - amp, mx + seg, my); iconPath.quadTo(mx + seg * 1.5f, my + amp, mx + seg * 2f, my);
+                iconPath.quadTo(mx + seg * 2.5f, my - amp, mx + seg * 3f, my); iconPath.quadTo(mx + seg * 3.5f, my + amp, mx + seg * 4f, my);
+                canvas.drawPath(iconPath, paint);
+            } else if (iconType == ICON_SOUND_ON || iconType == ICON_SOUND_OFF) {
+                paint.setStyle(Paint.Style.FILL); iconPath.reset();
+                iconPath.moveTo(cx - s * 0.96f, cy - s * 0.34f); iconPath.lineTo(cx - s * 0.48f, cy - s * 0.34f); iconPath.lineTo(cx + s * 0.04f, cy - s * 0.78f);
+                iconPath.lineTo(cx + s * 0.04f, cy + s * 0.78f); iconPath.lineTo(cx - s * 0.48f, cy + s * 0.34f); iconPath.lineTo(cx - s * 0.96f, cy + s * 0.34f); iconPath.close();
+                canvas.drawPath(iconPath, paint);
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(strokeW);
+                if (iconType == ICON_SOUND_ON) {
+                    iconRect.set(cx - s * 0.38f, cy - s * 0.48f, cx + s * 0.56f, cy + s * 0.48f); canvas.drawArc(iconRect, -45f, 90f, false, paint);
+                    iconRect.set(cx - s * 0.62f, cy - s * 0.82f, cx + s * 0.94f, cy + s * 0.82f); canvas.drawArc(iconRect, -48f, 96f, false, paint);
+                } else {
+                    canvas.drawLine(cx + s * 0.36f, cy - s * 0.34f, cx + s * 0.96f, cy + s * 0.34f, paint);
+                    canvas.drawLine(cx + s * 0.96f, cy - s * 0.34f, cx + s * 0.36f, cy + s * 0.34f, paint);
+                }
+            } else if (iconType == ICON_MUSIC_ON || iconType == ICON_MUSIC_OFF) {
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(cx - s * 0.52f, cy + s * 0.56f, s * 0.28f, paint);
+                canvas.drawCircle(cx + s * 0.44f, cy + s * 0.38f, s * 0.28f, paint);
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(strokeW);
+                iconPath.reset();
+                iconPath.moveTo(cx - s * 0.28f, cy + s * 0.52f); iconPath.lineTo(cx - s * 0.28f, cy - s * 0.58f);
+                iconPath.lineTo(cx + s * 0.68f, cy - s * 0.78f); iconPath.lineTo(cx + s * 0.68f, cy + s * 0.34f);
+                canvas.drawPath(iconPath, paint);
+                if (iconType == ICON_MUSIC_OFF) canvas.drawLine(cx - s * 0.94f, cy - s * 0.86f, cx + s * 0.94f, cy + s * 0.86f, paint);
+            } else if (iconType == ICON_VIBRATION_ON || iconType == ICON_VIBRATION_OFF) {
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(strokeW);
+                iconRect.set(cx - s * 0.42f, cy - s * 0.78f, cx + s * 0.42f, cy + s * 0.78f);
+                canvas.drawRoundRect(iconRect, s * 0.20f, s * 0.20f, paint);
+                canvas.drawLine(cx - s * 0.14f, cy + s * 0.48f, cx + s * 0.14f, cy + s * 0.48f, paint);
+                if (iconType == ICON_VIBRATION_ON) {
+                    canvas.drawLine(cx - s * 0.76f, cy - s * 0.44f, cx - s * 0.76f, cy + s * 0.44f, paint);
+                    canvas.drawLine(cx - s * 1.06f, cy - s * 0.24f, cx - s * 1.06f, cy + s * 0.24f, paint);
+                    canvas.drawLine(cx + s * 0.76f, cy - s * 0.44f, cx + s * 0.76f, cy + s * 0.44f, paint);
+                    canvas.drawLine(cx + s * 1.06f, cy - s * 0.24f, cx + s * 1.06f, cy + s * 0.24f, paint);
+                } else {
+                    canvas.drawLine(cx - s * 0.94f, cy - s * 0.86f, cx + s * 0.94f, cy + s * 0.86f, paint);
+                }
+            } else if (iconType == ICON_EXIT) {
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(strokeW); iconPath.reset();
+                iconPath.moveTo(cx + s * 0.10f, cy - s * 0.78f); iconPath.lineTo(cx - s * 0.72f, cy - s * 0.78f);
+                iconPath.lineTo(cx - s * 0.72f, cy + s * 0.78f); iconPath.lineTo(cx + s * 0.10f, cy + s * 0.78f);
+                iconPath.moveTo(cx - s * 0.14f, cy); iconPath.lineTo(cx + s * 0.86f, cy);
+                iconPath.moveTo(cx + s * 0.46f, cy - s * 0.40f); iconPath.lineTo(cx + s * 0.86f, cy); iconPath.lineTo(cx + s * 0.46f, cy + s * 0.40f);
+                canvas.drawPath(iconPath, paint);
+            }
         }
     }
 

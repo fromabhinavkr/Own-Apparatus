@@ -7,20 +7,52 @@
 
     <FrameLayout android:id="@+id/gameContainer" android:layout_width="match_parent" android:layout_height="match_parent" />
 
-    <RelativeLayout android:id="@+id/topHud" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_alignParentTop="true" android:paddingStart="24dp" android:paddingEnd="16dp" android:paddingTop="24dp" android:paddingBottom="12dp" android:elevation="0dp">
-        <LinearLayout android:id="@+id/btnPause" android:layout_width="wrap_content" android:layout_height="52dp" android:layout_centerHorizontal="true" android:gravity="center_vertical" android:orientation="horizontal" android:paddingEnd="20dp" android:paddingStart="6dp" android:clickable="true" android:focusable="true">
-            <FrameLayout android:id="@+id/pauseIconContainer" android:layout_width="40dp" android:layout_height="40dp" />
-            <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_gravity="center_vertical">
-                <TextView android:id="@+id/tvTapToStart" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Tap to Fly" android:textSize="15sp" android:textStyle="bold" android:visibility="gone" android:singleLine="true" android:layout_gravity="center_vertical" />
-                <LinearLayout android:id="@+id/scoreContainer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <TextView android:id="@+id/tvCurrentScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Score: 0" android:textSize="15sp" android:singleLine="true" android:textStyle="bold" />
-                    <TextView android:id="@+id/tvHighScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Best: 0" android:textSize="11sp" android:singleLine="true" android:textStyle="bold" />
+    <View android:id="@+id/menuBackdrop" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#99000000" android:visibility="gone" android:clickable="true" android:focusable="true" android:elevation="8dp" />
+
+    <RelativeLayout android:id="@+id/topHud" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_alignParentTop="true" android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="24dp" android:paddingBottom="12dp" android:elevation="15dp" android:clipChildren="false" android:clipToPadding="false">
+        <LinearLayout android:id="@+id/btnPause" android:layout_width="wrap_content" android:layout_height="52dp" android:layout_centerHorizontal="true" android:orientation="vertical" android:clickable="true" android:focusable="true" android:clipChildren="true" android:clipToPadding="true">
+
+            <LinearLayout android:id="@+id/pillTopRow" android:layout_width="wrap_content" android:layout_height="52dp" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="6dp" android:paddingEnd="20dp">
+                <FrameLayout android:id="@+id/pauseIconContainer" android:layout_width="40dp" android:layout_height="40dp" />
+                <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_gravity="center_vertical">
+                    <TextView android:id="@+id/tvTapToStart" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Tap to Fly" android:textSize="15sp" android:textStyle="bold" android:visibility="gone" android:singleLine="true" android:layout_gravity="center_vertical" />
+                    <LinearLayout android:id="@+id/scoreContainer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                        <TextView android:id="@+id/tvCurrentScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Score: 0" android:textSize="15sp" android:singleLine="true" android:textStyle="bold" />
+                        <TextView android:id="@+id/tvHighScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Best: 0" android:textSize="11sp" android:singleLine="true" android:textStyle="bold" />
+                    </LinearLayout>
+                    <TextView android:id="@+id/tvGameOverTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Game Over" android:textSize="19sp" android:textStyle="bold" android:singleLine="true" android:visibility="gone" android:layout_gravity="center_vertical" />
+                    <TextView android:id="@+id/tvPauseTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Paused" android:textSize="19sp" android:textStyle="bold" android:singleLine="true" android:visibility="gone" android:layout_gravity="center_vertical" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/pauseExpandContent" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="8dp" android:paddingBottom="16dp" android:visibility="gone">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginBottom="12dp">
+                    <FrameLayout android:id="@+id/btnToggleSound" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:clickable="true" android:focusable="true" />
+                    <FrameLayout android:id="@+id/btnToggleMusic" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1" android:layout_marginHorizontal="4dp" android:clickable="true" android:focusable="true" />
+                    <FrameLayout android:id="@+id/btnToggleVibration" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1" android:layout_marginStart="6dp" android:clickable="true" android:focusable="true" />
                 </LinearLayout>
-            </FrameLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                    <Button android:id="@+id/btnResume" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1" android:layout_marginEnd="8dp" android:textSize="15sp" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" android:text="Resume Game" />
+                    <FrameLayout android:id="@+id/btnQuitFromPause" android:layout_width="52dp" android:layout_height="46dp" android:clickable="true" android:focusable="true" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/gameOverExpandContent" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="8dp" android:paddingBottom="16dp" android:visibility="gone">
+                <FrameLayout android:id="@+id/snapshotContainer" android:layout_width="match_parent" android:layout_height="136dp" android:layout_marginBottom="12dp" android:visibility="gone">
+                    <ImageView android:id="@+id/ivDeathSnapshot" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" />
+                </FrameLayout>
+                <TextView android:id="@+id/tvNewHighScoreBanner" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="NEW HIGH SCORE!" android:textColor="#FFD700" android:textSize="13sp" android:textStyle="bold" android:gravity="center" android:visibility="gone" android:layout_marginBottom="2dp" />
+                <TextView android:id="@+id/tvFinalScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Score: 0" android:textStyle="bold" android:textSize="22sp" android:layout_marginBottom="14dp" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center">
+                    <Button android:id="@+id/btnRestart" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1" android:layout_marginEnd="6dp" android:textSize="14sp" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" android:text="Play Again" />
+                    <Button android:id="@+id/btnQuit" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1" android:layout_marginStart="6dp" android:textSize="14sp" android:textAllCaps="false" android:textStyle="bold" android:text="Quit" />
+                </LinearLayout>
+            </LinearLayout>
+
         </LinearLayout>
     </RelativeLayout>
 
-    <RelativeLayout android:id="@+id/characterSelectionOverlay" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#DD000000" android:visibility="visible" android:elevation="20dp">
+    <RelativeLayout android:id="@+id/characterSelectionOverlay" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#DD000000" android:visibility="visible" android:elevation="25dp">
         <LinearLayout android:id="@+id/characterSelectionCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_centerInParent="true" android:layout_marginHorizontal="28dp" android:orientation="vertical" android:paddingTop="32dp" android:paddingBottom="40dp" android:paddingHorizontal="24dp" android:gravity="center">
             <TextView android:id="@+id/tvSelectTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="CHOOSE YOUR BIRD" android:textSize="22sp" android:textStyle="bold" android:layout_marginBottom="24dp" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center">
@@ -35,30 +67,6 @@
                     <TextView android:id="@+id/tvGooStats" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Played: 0\nBest: 0" android:gravity="center" android:textSize="12sp" android:layout_marginTop="6dp" />
                 </LinearLayout>
             </LinearLayout>
-        </LinearLayout>
-    </RelativeLayout>
-
-    <RelativeLayout android:id="@+id/pauseOverlay" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#99000000" android:visibility="gone" android:elevation="10dp" android:clipToPadding="false" android:clipChildren="false">
-        <LinearLayout android:id="@+id/pauseCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_centerInParent="true" android:layout_marginHorizontal="28dp" android:orientation="vertical" android:paddingTop="32dp" android:paddingBottom="44dp" android:paddingHorizontal="24dp" android:gravity="center">
-            <TextView android:id="@+id/tvPauseTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="PAUSED" android:textSize="26sp" android:textStyle="bold" android:layout_marginBottom="24dp" />
-            <Button android:id="@+id/btnResume" android:layout_width="match_parent" android:layout_height="56dp" android:textSize="16sp" android:backgroundTint="#34C759" android:textColor="#FFFFFF" android:textStyle="bold" android:text="Resume Game" />
-            <Button android:id="@+id/btnToggleSound" android:layout_width="match_parent" android:layout_height="56dp" android:textSize="16sp" android:backgroundTint="#8E8E93" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="12dp" android:text="Sound: ON" />
-            <Button android:id="@+id/btnToggleMusic" android:layout_width="match_parent" android:layout_height="56dp" android:textSize="16sp" android:backgroundTint="#8E8E93" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="12dp" android:text="Music: ON" />
-            <Button android:id="@+id/btnToggleVibration" android:layout_width="match_parent" android:layout_height="56dp" android:textSize="16sp" android:backgroundTint="#8E8E93" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="12dp" android:text="Vibration: ON" />
-            <Button android:id="@+id/btnQuitFromPause" android:layout_width="match_parent" android:layout_height="56dp" android:textSize="16sp" android:backgroundTint="#FF3B30" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="12dp" android:text="Exit Game" />
-        </LinearLayout>
-    </RelativeLayout>
-
-    <RelativeLayout android:id="@+id/gameOverOverlay" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#99000000" android:visibility="gone" android:elevation="10dp" android:clipToPadding="false" android:clipChildren="false">
-        <LinearLayout android:id="@+id/gameOverCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_centerInParent="true" android:layout_marginHorizontal="28dp" android:orientation="vertical" android:paddingTop="28dp" android:paddingBottom="44dp" android:paddingHorizontal="24dp" android:gravity="center">
-            <FrameLayout android:id="@+id/snapshotContainer" android:layout_width="130dp" android:layout_height="130dp" android:layout_marginBottom="16dp" android:visibility="gone">
-                <ImageView android:id="@+id/ivDeathSnapshot" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" />
-            </FrameLayout>
-            <TextView android:id="@+id/tvGameOverTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="GAME OVER" android:textStyle="bold" android:textSize="32sp" android:gravity="center" android:layout_marginBottom="8dp" />
-            <TextView android:id="@+id/tvNewHighScoreBanner" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="NEW HIGH SCORE!" android:textColor="#FFD700" android:textSize="18sp" android:textStyle="bold" android:gravity="center" android:visibility="gone" android:layout_marginBottom="16dp" />
-            <TextView android:id="@+id/tvFinalScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Score: 0" android:textStyle="bold" android:textSize="22sp" android:layout_marginBottom="24dp" />
-            <Button android:id="@+id/btnRestart" android:layout_width="match_parent" android:layout_height="56dp" android:textSize="16sp" android:backgroundTint="#4A90E2" android:textColor="#FFFFFF" android:textStyle="bold" android:text="Play Again" />
-            <Button android:id="@+id/btnQuit" android:layout_width="match_parent" android:layout_height="56dp" android:textSize="16sp" android:textStyle="bold" android:layout_marginTop="12dp" android:text="Quit" />
         </LinearLayout>
     </RelativeLayout>
 
