@@ -1,376 +1,344 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/main_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="16dp"
     android:fitsSystemWindows="true">
 
-    <!-- 1. DYNAMIC CENTERED PILL-IN-PILL HEADER -->
-    <LinearLayout
-        android:id="@+id/header_layout"
+    <!-- 1. CUSTOMIZABLE HOME CANVAS -->
+    <ScrollView
+        android:id="@+id/home_scroll_view"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:layout_alignParentTop="true"
-        android:layout_marginTop="8dp">
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:overScrollMode="ifContentScrolls"
+        android:paddingStart="16dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="108dp"
+        android:scrollbars="none">
 
-        <!-- Outer Capsule (ZERO SHADOWS) -->
         <LinearLayout
-            android:id="@+id/top_capsule"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/modern_button"
-            android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp"
-            android:gravity="center_vertical"
-            android:elevation="0dp">
+            android:orientation="vertical">
 
-            <!-- Inner Circle Pill for Mode Button -->
-            <FrameLayout
-                android:id="@+id/theme_toggle_pill"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:elevation="0dp">
-
-                <ImageButton
-                    android:id="@+id/btn_app_theme_toggle"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_moon"
-                    android:scaleType="fitCenter"
-                    android:padding="12dp"
-                    android:contentDescription="@string/theme_toggle_desc" />
-            </FrameLayout>
-
-            <!-- Stacked Container for Time and Date -->
+            <!-- Dynamic Ordered Modules Container -->
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:id="@+id/home_canvas_container"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:layout_marginStart="12dp"
-                android:gravity="center">
+                android:orientation="vertical" />
 
-                <!-- Inner Pill for Time -->
+            <!-- Staging Container (inflates Top Pill + Device Dashboard for DeviceStatsHelper) -->
+            <LinearLayout
+                android:id="@+id/home_staging_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- TOP PILL HEADER (UNCHANGED) -->
                 <LinearLayout
-                    android:id="@+id/time_pill"
-                    android:layout_width="wrap_content"
+                    android:id="@+id/header_layout"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="4dp"
-                    android:gravity="center"
-                    android:elevation="0dp">
+                    android:layout_marginTop="4dp"
+                    android:gravity="center">
 
-                    <TextClock
-                        android:id="@+id/tvTime"
+                    <LinearLayout
+                        android:id="@+id/top_capsule"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:format12Hour="hh:mm a"
-                        android:format24Hour="HH:mm"
-                        android:textSize="20sp"
-                        android:textStyle="bold"
-                        android:includeFontPadding="false" />
+                        android:background="@drawable/modern_button"
+                        android:elevation="0dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="10dp">
+
+                        <FrameLayout
+                            android:id="@+id/theme_toggle_pill"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:elevation="0dp">
+
+                            <ImageButton
+                                android:id="@+id/btn_app_theme_toggle"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:background="?android:attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/theme_toggle_desc"
+                                android:padding="12dp"
+                                android:scaleType="fitCenter"
+                                android:src="@drawable/ic_moon" />
+                        </FrameLayout>
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:id="@+id/time_pill"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:elevation="0dp"
+                                android:gravity="center"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="4dp">
+
+                                <TextClock
+                                    android:id="@+id/tvTime"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:format12Hour="hh:mm a"
+                                    android:format24Hour="HH:mm"
+                                    android:includeFontPadding="false"
+                                    android:textSize="20sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/date_pill"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:clickable="true"
+                                android:elevation="0dp"
+                                android:focusable="true"
+                                android:foreground="?android:attr/selectableItemBackground"
+                                android:gravity="center"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="4dp">
+
+                                <TextClock
+                                    android:id="@+id/tvDate"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:format12Hour="EEE, MMM dd"
+                                    android:format24Hour="EEE, MMM dd"
+                                    android:includeFontPadding="false"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <FrameLayout
+                            android:id="@+id/net_speed_pill"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="12dp"
+                            android:elevation="0dp">
+
+                            <ImageButton
+                                android:id="@+id/btn_net_speed_toggle"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:background="?android:attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="Network Usage Monitor"
+                                android:padding="12dp"
+                                android:scaleType="fitCenter"
+                                android:src="@drawable/ic_networkcheck" />
+                        </FrameLayout>
+                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- Inner Pill for Date (Clickable for Calendar) -->
+                <!-- EXISTING RAM / STORAGE / BATTERY DASHBOARD (UNCHANGED) -->
                 <LinearLayout
-                    android:id="@+id/date_pill"
-                    android:layout_width="wrap_content"
+                    android:id="@+id/dashboard_container"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="4dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?android:attr/selectableItemBackground"
-                    android:gravity="center"
-                    android:elevation="0dp">
+                    android:layout_marginTop="16dp"
+                    android:orientation="vertical">
 
-                    <TextClock
-                        android:id="@+id/tvDate"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:format12Hour="EEE, MMM dd"
-                        android:format24Hour="EEE, MMM dd"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        android:includeFontPadding="false" />
+                    <include layout="@layout/layout_device_dashboard" />
                 </LinearLayout>
             </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
 
-            <!-- Inner Circle Pill for Network Speed Monitor -->
+    <!-- 2. FLOATING GALLERY POPOVER OVERLAY -->
+    <FrameLayout
+        android:id="@+id/popup_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    <!-- 3. HOME CUSTOMIZATION FLOATING BAR (SHOWN IN EDIT MODE) -->
+    <LinearLayout
+        android:id="@+id/customize_bar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="92dp"
+        android:elevation="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/btn_add_home_widget"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="7dp"
+            android:text="+ Widget"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btn_reset_home_layout"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="7dp"
+            android:text="Reset"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btn_done_home_edit"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="7dp"
+            android:text="Done"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 4. BOTTOM 5-ICON FLOATING DOCK -->
+    <FrameLayout
+        android:id="@+id/bottom_dock_wrapper"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="14dp">
+
+        <LinearLayout
+            android:id="@+id/bottom_dock_capsule"
+            android:layout_width="match_parent"
+            android:layout_height="68dp"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp"
+            android:weightSum="5">
+
+            <!-- 1. Widgets -->
             <FrameLayout
-                android:id="@+id/net_speed_pill"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="12dp"
-                android:elevation="0dp">
+                android:id="@+id/dock_widgets"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="3dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="Widgets"
+                android:focusable="true">
 
-                <ImageButton
-                    android:id="@+id/btn_net_speed_toggle"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_networkcheck"
+                <ImageView
+                    android:id="@+id/iv_dock_widgets"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_gravity="center"
                     android:scaleType="fitCenter"
-                    android:padding="12dp"
-                    android:contentDescription="Network Usage Monitor" />
+                    android:src="@drawable/icon_main_widgets" />
+            </FrameLayout>
+
+            <!-- 2. Games -->
+            <FrameLayout
+                android:id="@+id/dock_games"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="3dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="Games"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/iv_dock_games"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_gravity="center"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_main_games" />
+            </FrameLayout>
+
+            <!-- 3. Home (Center) -->
+            <FrameLayout
+                android:id="@+id/dock_home"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="3dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="Home"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/iv_dock_home"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_dock_home" />
+            </FrameLayout>
+
+            <!-- 4. Utilities -->
+            <FrameLayout
+                android:id="@+id/dock_utilities"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="3dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="Utilities"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/iv_dock_utilities"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_gravity="center"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_main_utilities" />
+            </FrameLayout>
+
+            <!-- 5. Tools -->
+            <FrameLayout
+                android:id="@+id/dock_tools"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="3dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="Tools"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/iv_dock_tools"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_gravity="center"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_main_tools" />
             </FrameLayout>
 
         </LinearLayout>
-    </LinearLayout>
+    </FrameLayout>
 
-    <!-- 2. Device Stats Dashboard (Adaptive Height) -->
-    <LinearLayout
-        android:id="@+id/dashboard_container"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_below="@id/header_layout"
-        android:layout_marginTop="24dp"
-        android:layout_marginBottom="16dp"
-        android:gravity="top"
-        android:orientation="vertical">
-
-        <include layout="@layout/layout_device_dashboard" />
-
-    </LinearLayout>
-
-    <!-- 3. The 2x2 Grid Layout (Adaptive Scroll & Resize) -->
-    <ScrollView
-        android:id="@+id/grid_scroll_view"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_below="@id/dashboard_container"
-        android:clipToPadding="false"
-        android:scrollbars="none"
-        android:paddingBottom="16dp"
-        android:fillViewport="true">
-
-        <GridLayout
-            android:id="@+id/tabsGrid"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:columnCount="2"
-            android:rowCount="2"
-            android:alignmentMode="alignMargins">
-
-            <!-- CARD 1: Widgets -->
-            <LinearLayout
-                android:id="@+id/btnPlaceWidget"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_columnWeight="1"
-                android:layout_rowWeight="1"
-                android:layout_gravity="fill"
-                android:orientation="vertical"
-                android:background="@drawable/modern_button"
-                android:layout_margin="6dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:paddingTop="16dp"
-                android:paddingBottom="16dp"
-                android:gravity="center">
-
-                <ImageView
-                    android:id="@+id/ivWidgetIcon"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:scaleType="fitCenter"
-                    android:padding="6dp"
-                    android:layout_marginBottom="6dp"
-                    android:src="@drawable/icon_main_widgets" />
-
-                <TextView
-                    android:id="@+id/tvWidgetText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Widgets"
-                    android:textSize="17sp"
-                    android:textStyle="bold"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="12sp"
-                    app:autoSizeMaxTextSize="17sp" />
-                <TextView
-                    android:id="@+id/tvWidgetSub"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Customize your home"
-                    android:textSize="12sp"
-                    android:gravity="center"
-                    android:layout_marginTop="2dp"
-                    android:maxLines="2"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="9sp"
-                    app:autoSizeMaxTextSize="12sp" />
-            </LinearLayout>
-
-            <!-- CARD 2: Games -->
-            <LinearLayout
-                android:id="@+id/btnGames"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_columnWeight="1"
-                android:layout_rowWeight="1"
-                android:layout_gravity="fill"
-                android:orientation="vertical"
-                android:background="@drawable/modern_button"
-                android:layout_margin="6dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:paddingTop="16dp"
-                android:paddingBottom="16dp"
-                android:gravity="center"
-                android:transitionName="shared_games_container">
-
-                <ImageView
-                    android:id="@+id/ivGamesIcon"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:scaleType="fitCenter"
-                    android:padding="6dp"
-                    android:layout_marginBottom="6dp"
-                    android:src="@drawable/icon_main_games" />
-
-                <TextView
-                    android:id="@+id/tvGamesText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Games"
-                    android:textSize="17sp"
-                    android:textStyle="bold"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="12sp"
-                    app:autoSizeMaxTextSize="17sp" />
-                <TextView
-                    android:id="@+id/tvGamesSub"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Play and enjoy"
-                    android:textSize="12sp"
-                    android:gravity="center"
-                    android:layout_marginTop="2dp"
-                    android:maxLines="2"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="9sp"
-                    app:autoSizeMaxTextSize="12sp" />
-            </LinearLayout>
-
-            <!-- CARD 3: Tools -->
-            <LinearLayout
-                android:id="@+id/btnTools"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_columnWeight="1"
-                android:layout_rowWeight="1"
-                android:layout_gravity="fill"
-                android:orientation="vertical"
-                android:background="@drawable/modern_button"
-                android:layout_margin="6dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:paddingTop="16dp"
-                android:paddingBottom="16dp"
-                android:gravity="center">
-
-                <ImageView
-                    android:id="@+id/ivToolsIcon"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:scaleType="fitCenter"
-                    android:padding="6dp"
-                    android:layout_marginBottom="6dp"
-                    android:src="@drawable/icon_main_tools" />
-
-                <TextView
-                    android:id="@+id/tvToolsText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Tools"
-                    android:textSize="17sp"
-                    android:textStyle="bold"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="12sp"
-                    app:autoSizeMaxTextSize="17sp" />
-                <TextView
-                    android:id="@+id/tvToolsSub"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Handy tools for you"
-                    android:textSize="12sp"
-                    android:gravity="center"
-                    android:layout_marginTop="2dp"
-                    android:maxLines="2"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="9sp"
-                    app:autoSizeMaxTextSize="12sp" />
-            </LinearLayout>
-
-            <!-- CARD 4: Utilities -->
-            <LinearLayout
-                android:id="@+id/btnUtilities"
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_columnWeight="1"
-                android:layout_rowWeight="1"
-                android:layout_gravity="fill"
-                android:orientation="vertical"
-                android:background="@drawable/modern_button"
-                android:layout_margin="6dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:paddingTop="16dp"
-                android:paddingBottom="16dp"
-                android:gravity="center">
-
-                <ImageView
-                    android:id="@+id/ivUtilitiesIcon"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:scaleType="fitCenter"
-                    android:padding="6dp"
-                    android:layout_marginBottom="6dp"
-                    android:src="@drawable/icon_main_utilities" />
-
-                <TextView
-                    android:id="@+id/tvUtilitiesText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Utilities"
-                    android:textSize="17sp"
-                    android:textStyle="bold"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="12sp"
-                    app:autoSizeMaxTextSize="17sp" />
-                <TextView
-                    android:id="@+id/tvUtilitiesSub"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Essential utilities"
-                    android:textSize="12sp"
-                    android:gravity="center"
-                    android:layout_marginTop="2dp"
-                    android:maxLines="2"
-                    app:autoSizeTextType="uniform"
-                    app:autoSizeMinTextSize="9sp"
-                    app:autoSizeMaxTextSize="12sp" />
-            </LinearLayout>
-
-        </GridLayout>
-    </ScrollView>
-</RelativeLayout>
+</FrameLayout>

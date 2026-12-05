@@ -1,7 +1,6 @@
 package com.abhinav.ownapp;
 
 import android.animation.Animator;
-import android.media.AudioManager;
 import android.animation.AnimatorListenerAdapter;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
@@ -15,7 +14,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -31,61 +29,27 @@ import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
-import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-
-import java.util.ArrayList;
-import java.util.List;
 
 public class GamesGalleryActivity extends AppCompatActivity {
 
-    private static final String KEY_SELECTED_INDEX = "selected_game_index";
-    private static final String PREF_DIAL_SFX = "games_dial_sfx_enabled";
-
-    private View root;
-    private RotaryGameDialView rotaryDial;
-    private TextView btnSoundToggle;
-    private TextView tvSelectedCategory;
-    private TextView tvSelectedGameName;
-    private TextView btnHelpMyPlanet;
-    private TextView btnPlaySelected;
-
-    private View pillRetro;
-    private View pillSpecial;
-    private TextView tvPillRetro;
-    private TextView tvPillSpecial;
-
+    private LinearLayout root;
     private int revealX;
     private int revealY;
     private boolean isExiting = false;
 
     private int themeState;
     private int bgColor;
-    private int cardColor;
-    private int cardStrokeColor;
-    private int rippleColor;
-    private int textColor;
-    private int subTextColor;
-    private int badgeBgColor;
-
-    private final int retroAccentColor = Color.parseColor("#FF9F0A");
-    private final int specialAccentColor = Color.parseColor("#5E5CE6");
-
-    private final List<RotaryGameDialView.GameSlot> gameSlots = new ArrayList<>();
-    private final List<Class<?>> gameActivities = new ArrayList<>();
-    private int selectedIndex = 0;
-    private boolean dialSfxEnabled = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -100,32 +64,30 @@ public class GamesGalleryActivity extends AppCompatActivity {
             boolean oldDark = prefs.getBoolean(SnakeWidget.PREF_IS_DARK, true);
             themeState = oldDark ? 1 : 0;
         }
-        dialSfxEnabled = prefs.getBoolean(PREF_DIAL_SFX, true);
 
-        if (savedInstanceState != null) {
-            selectedIndex = savedInstanceState.getInt(KEY_SELECTED_INDEX, 0);
-        }
+        final int cardColor;
+        final int cardStrokeColor;
+        final int rippleColor;
+        final int textColor;
+        final int subTextColor;
+        final int cardTextColor;
+        final int cardHelpColor;
+        final int badgeBgColor;
+        final int dividerColor;
+        final int retroAccentColor = Color.parseColor("#FF9F0A");   // Warm Amber for Retro
+        final int specialAccentColor = Color.parseColor("#5E5CE6"); // Vibrant Indigo for Special
 
-        setupThemeColors();
-        bindViews();
-        buildGameEntries();
-        applyStyling();
-
-        enforceStatusBarIcons();
-        setupCircularReveal(savedInstanceState);
-        setupBackNavigation();
-    }
-
-
-    private void setupThemeColors() {
-        if (themeState == 0) { // Light Mode
+        if (themeState == 0) { // Light Mode (Pure White Layout + Dark Grey Cards)
             bgColor = Color.WHITE;
-            cardColor = Color.parseColor("#F3F6FA");
-            cardStrokeColor = Color.parseColor("#D8E2EE");
-            rippleColor = Color.parseColor("#24000000");
+            cardColor = Color.parseColor("#7FA4C4");
+            cardStrokeColor = Color.parseColor("#FFFFFF");
+            rippleColor = Color.parseColor("#26FFFFFF");
             textColor = Color.parseColor("#1C1C1E");
             subTextColor = Color.parseColor("#6B7280");
+            cardTextColor = Color.WHITE;
+            cardHelpColor = Color.parseColor("#D1D1D6");
             badgeBgColor = Color.parseColor("#EBEBF0");
+            dividerColor = Color.parseColor("#E5E7EB");
         } else if (themeState == 1) { // Standard Dark Mode
             bgColor = Color.parseColor("#161618");
             cardColor = Color.parseColor("#242426");
@@ -133,7 +95,10 @@ public class GamesGalleryActivity extends AppCompatActivity {
             rippleColor = Color.parseColor("#26FFFFFF");
             textColor = Color.WHITE;
             subTextColor = Color.parseColor("#98989F");
+            cardTextColor = Color.WHITE;
+            cardHelpColor = Color.parseColor("#98989F");
             badgeBgColor = Color.parseColor("#2C2C2E");
+            dividerColor = Color.parseColor("#2C2C2E");
         } else { // Star Mode (AMOLED Pure Black)
             bgColor = Color.parseColor("#000000");
             cardColor = Color.parseColor("#141416");
@@ -141,253 +106,135 @@ public class GamesGalleryActivity extends AppCompatActivity {
             rippleColor = Color.parseColor("#26FFFFFF");
             textColor = Color.WHITE;
             subTextColor = Color.parseColor("#8E8E93");
+            cardTextColor = Color.WHITE;
+            cardHelpColor = Color.parseColor("#8E8E93");
             badgeBgColor = Color.parseColor("#1C1C1E");
+            dividerColor = Color.parseColor("#1F1F22");
         }
-    }
 
-    private void bindViews() {
         root = findViewById(R.id.gamesGalleryRoot);
-        rotaryDial = findViewById(R.id.rotaryGameDial);
-        btnSoundToggle = findViewById(R.id.btnSoundToggle);
-
-        pillRetro = findViewById(R.id.pillRetro);
-        pillSpecial = findViewById(R.id.pillSpecial);
-        tvPillRetro = findViewById(R.id.tvPillRetro);
-        tvPillSpecial = findViewById(R.id.tvPillSpecial);
-
-        tvSelectedCategory = findViewById(R.id.tvSelectedCategory);
-        tvSelectedGameName = findViewById(R.id.tvSelectedGameName);
-        btnHelpMyPlanet = findViewById(R.id.btnHelpMyPlanet);
-        btnPlaySelected = findViewById(R.id.btnPlaySelected);
-    }
-
-    @SuppressLint("DiscouragedApi")
-    private void buildGameEntries() {
-        gameSlots.clear();
-        gameActivities.clear();
-
-        // Retro (0..3)
-        addGame("Snake", "Retro", true, loadDrawableBitmap(R.drawable.gamesnake_preview), SnakeGameActivity.class);
-        addGame("Tetris", "Retro", true, loadDrawableBitmap(R.drawable.tetris_preview), TetrisActivity.class);
-        addGame("Maze Ball", "Retro", true, loadDrawableBitmap(R.drawable.maze_game), MazeBallActivity.class);
-        addGame("Breakout", "Retro", true, loadDrawableBitmap(R.drawable.breakout_preview), BreakoutActivity.class);
-
-        // Special (4..7)
-        int customThriveId = getResources().getIdentifier("thrive_preview", "drawable", getPackageName());
-        Bitmap thriveBmp = (customThriveId != 0) ? loadDrawableBitmap(customThriveId) : createThrivePreviewBitmap();
-        addGame("Rag Thrive", "Special", false, thriveBmp, ThriveActivity.class);
-
-        addGame("Flappy Bird", "Special", false, loadDrawableBitmap(R.drawable.flappy_preview), FlappyBirdActivity.class);
-
-        int customDriveOnId = getResources().getIdentifier("driveonicon", "drawable", getPackageName());
-        Bitmap driveOnBmp = (customDriveOnId != 0) ? loadDrawableBitmap(customDriveOnId) : createDriveOnPreviewBitmap();
-        addGame("DriveOn", "Special", false, driveOnBmp, DriveOnActivity.class);
-
-        addGame("My Planet", "Special", false, loadDrawableBitmap(R.drawable.myplanet_preview), GlobeGameActivity.class);
-    }
-
-    private void addGame(String title, String category, boolean isRetro, Bitmap bmp, Class<?> targetActivity) {
-        gameSlots.add(new RotaryGameDialView.GameSlot(title, category, isRetro, bmp));
-        gameActivities.add(targetActivity);
-    }
-
-    private void applyStyling() {
         TextView title = findViewById(R.id.tvGamesTitle);
         TextView subtitle = findViewById(R.id.tvGamesSubtitle);
-        View dotRetro = findViewById(R.id.dotRetro);
-        View dotSpecial = findViewById(R.id.dotSpecial);
-        View selectedGameDock = findViewById(R.id.selectedGameDock);
 
+        // Section Header Views
+        View accentRetro = findViewById(R.id.accentRetro);
+        TextView tvSectionRetro = findViewById(R.id.tvSectionRetro);
+        TextView badgeRetro = findViewById(R.id.badgeRetro);
+
+        View dividerSections = findViewById(R.id.dividerSections);
+
+        View accentSpecial = findViewById(R.id.accentSpecial);
+        TextView tvSectionSpecial = findViewById(R.id.tvSectionSpecial);
+        TextView badgeSpecial = findViewById(R.id.badgeSpecial);
+
+        // Apply Root & Header Theming
         if (root != null) root.setBackgroundColor(bgColor);
         if (title != null) title.setTextColor(textColor);
         if (subtitle != null) subtitle.setTextColor(subTextColor);
 
-        if (dotRetro != null) {
-            GradientDrawable dot = new GradientDrawable();
-            dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(retroAccentColor);
-            dotRetro.setBackground(dot);
-        }
-        if (dotSpecial != null) {
-            GradientDrawable dot = new GradientDrawable();
-            dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(specialAccentColor);
-            dotSpecial.setBackground(dot);
+        styleSectionHeader(accentRetro, tvSectionRetro, badgeRetro, retroAccentColor, textColor, subTextColor, badgeBgColor);
+        styleSectionHeader(accentSpecial, tvSectionSpecial, badgeSpecial, specialAccentColor, textColor, subTextColor, badgeBgColor);
+        if (dividerSections != null) dividerSections.setBackgroundColor(dividerColor);
+
+        enforceStatusBarIcons();
+        setupCircularReveal(savedInstanceState);
+        setupBackNavigation();
+
+        // ==================== RETRO GAMES ====================
+        bindGameCard(R.id.cardSnakeGame, R.id.textSnakeGame, cardColor, cardStrokeColor, rippleColor, cardTextColor, SnakeGameActivity.class);
+        bindGameCard(R.id.cardTetris, R.id.textTetris, cardColor, cardStrokeColor, rippleColor, cardTextColor, TetrisActivity.class);
+        bindGameCard(R.id.cardMazeBall, R.id.textMazeBall, cardColor, cardStrokeColor, rippleColor, cardTextColor, MazeBallActivity.class);
+        bindGameCard(R.id.cardBreakout, R.id.textBreakout, cardColor, cardStrokeColor, rippleColor, cardTextColor, BreakoutActivity.class);
+
+        // ==================== SPECIAL GAMES ====================
+        // 1. Rag Thrive
+        bindGameCard(R.id.cardThrive, R.id.textThrive, cardColor, cardStrokeColor, rippleColor, cardTextColor, ThriveActivity.class);
+        ImageView imgThrive = findViewById(R.id.imgThrive);
+        if (imgThrive != null) {
+            @SuppressLint("DiscouragedApi")
+            int customThriveId = getResources().getIdentifier("thrive_preview", "drawable", getPackageName());
+            if (customThriveId != 0) {
+                imgThrive.setImageResource(customThriveId);
+            } else {
+                imgThrive.setImageBitmap(createThrivePreviewBitmap());
+            }
         }
 
-        if (pillRetro != null) {
-            pillRetro.setOnClickListener(v -> {
-                if (rotaryDial != null) rotaryDial.setSelectedIndex(0, true);
-            });
-        }
-        if (pillSpecial != null) {
-            pillSpecial.setOnClickListener(v -> {
-                if (rotaryDial != null) rotaryDial.setSelectedIndex(4, true);
-            });
+        // 2. Flappy Bird
+        bindGameCard(R.id.cardFlappyBird, R.id.textFlappyBird, cardColor, cardStrokeColor, rippleColor, cardTextColor, FlappyBirdActivity.class);
+
+        // 3. DriveOn
+        bindGameCard(R.id.cardDriveOn, R.id.textDriveOn, cardColor, cardStrokeColor, rippleColor, cardTextColor, DriveOnActivity.class);
+        ImageView imgDriveOn = findViewById(R.id.imgDriveOn);
+        if (imgDriveOn != null) {
+            @SuppressLint("DiscouragedApi")
+            int customDriveOnId = getResources().getIdentifier("driveonicon", "drawable", getPackageName());
+            if (customDriveOnId != 0) {
+                imgDriveOn.setImageResource(customDriveOnId);
+            } else {
+                imgDriveOn.setImageBitmap(createDriveOnPreviewBitmap());
+            }
         }
 
-        if (selectedGameDock != null) {
-            selectedGameDock.setBackground(createRoundedBg(cardColor, cardStrokeColor, dp(20), false));
-        }
-
-        if (tvSelectedGameName != null) tvSelectedGameName.setTextColor(textColor);
-
+        // 4. My Planet (with Help button)
+        bindGameCard(R.id.cardMyPlanet, R.id.textMyPlanet, cardColor, cardStrokeColor, rippleColor, cardTextColor, GlobeGameActivity.class);
+        TextView btnHelpMyPlanet = findViewById(R.id.btnHelpMyPlanet);
         if (btnHelpMyPlanet != null) {
             GradientDrawable helpBg = new GradientDrawable();
             helpBg.setShape(GradientDrawable.OVAL);
-            helpBg.setStroke(dp(1.5f), subTextColor);
-            btnHelpMyPlanet.setTextColor(textColor);
+            helpBg.setStroke(dp(1.5f), cardHelpColor);
+            btnHelpMyPlanet.setTextColor(cardHelpColor);
             btnHelpMyPlanet.setBackground(helpBg);
-            final int finalTheme = themeState;
-            btnHelpMyPlanet.setOnClickListener(v -> showInstructionsDialog(finalTheme));
-        }
-
-        if (btnSoundToggle != null) {
-            updateSoundButtonUI();
-            btnSoundToggle.setOnClickListener(v -> {
-                dialSfxEnabled = !dialSfxEnabled;
-                getSharedPreferences(SnakeWidget.PREFS_NAME, MODE_PRIVATE)
-                        .edit()
-                        .putBoolean(PREF_DIAL_SFX, dialSfxEnabled)
-                        .apply();
-                if (rotaryDial != null) {
-                    rotaryDial.setSoundEnabled(dialSfxEnabled);
-                    if (dialSfxEnabled) {
-                        rotaryDial.playPreviewClick();
-                    }
-                }
-                updateSoundButtonUI();
-            });
-        }
-
-        if (btnPlaySelected != null) {
-            btnPlaySelected.setOnClickListener(v -> launchGameAt(selectedIndex));
-        }
-
-        if (rotaryDial != null) {
-            rotaryDial.setThemeState(themeState);
-            rotaryDial.setSoundEnabled(dialSfxEnabled);
-            rotaryDial.setGameSlots(gameSlots);
-            rotaryDial.setDialListener(new RotaryGameDialView.DialListener() {
-                @Override
-                public void onGameFocused(int index, RotaryGameDialView.GameSlot slot) {
-                    selectedIndex = index;
-                    updateSelectedDock(index, slot);
-                }
-
-                @Override
-                public void onGameLaunched(int index, RotaryGameDialView.GameSlot slot) {
-                    selectedIndex = index;
-                    launchGameAt(index);
-                }
-            });
-            rotaryDial.setSelectedIndex(selectedIndex, true);
-        } else if (!gameSlots.isEmpty()) {
-            updateSelectedDock(selectedIndex, gameSlots.get(selectedIndex));
+            final int finalThemeState = themeState;
+            btnHelpMyPlanet.setOnClickListener(v -> showInstructionsDialog(finalThemeState));
         }
     }
 
-    private void updateSoundButtonUI() {
-        if (btnSoundToggle == null) return;
-        btnSoundToggle.setText(dialSfxEnabled ? "SFX ON" : "SFX OFF");
-        int activeStroke = dialSfxEnabled ? retroAccentColor : cardStrokeColor;
-        btnSoundToggle.setTextColor(dialSfxEnabled ? textColor : subTextColor);
-        btnSoundToggle.setBackground(createRoundedBg(badgeBgColor, activeStroke, dp(16), true));
-    }
-
-    private void updateSelectedDock(int index, RotaryGameDialView.GameSlot slot) {
-        if (slot == null) return;
-        int accent = slot.isRetro ? retroAccentColor : specialAccentColor;
-
-        if (tvSelectedGameName != null) {
-            tvSelectedGameName.setText(slot.title);
+    private void bindGameCard(int cardId, int titleId, int cardColor, int strokeColor, int rippleColor, int textColor, Class<?> targetActivity) {
+        View card = findViewById(cardId);
+        TextView label = findViewById(titleId);
+        if (card != null) {
+            card.setBackground(createCardBg(cardColor, strokeColor, rippleColor));
+            card.setOnClickListener(v -> startActivity(new Intent(GamesGalleryActivity.this, targetActivity)));
         }
-        if (tvSelectedCategory != null) {
-            tvSelectedCategory.setText(slot.category.toUpperCase());
-            tvSelectedCategory.setTextColor(accent);
-            GradientDrawable catBg = new GradientDrawable();
-            catBg.setColor(Color.argb(themeState == 0 ? 32 : 42,
-                    Color.red(accent), Color.green(accent), Color.blue(accent)));
-            catBg.setCornerRadius(dp(10));
-            tvSelectedCategory.setBackground(catBg);
-        }
-        if (btnHelpMyPlanet != null) {
-            boolean isMyPlanet = (index == 7);
-            btnHelpMyPlanet.setVisibility(isMyPlanet ? View.VISIBLE : View.GONE);
-        }
-        if (btnPlaySelected != null) {
-            btnPlaySelected.setTextColor(Color.WHITE);
-            btnPlaySelected.setBackground(createRoundedBg(accent, accent, dp(22), true));
-        }
-
-        if (pillRetro != null && tvPillRetro != null) {
-            boolean active = slot.isRetro;
-            pillRetro.setBackground(createRoundedBg(
-                    active ? Color.argb(themeState == 0 ? 32 : 46, 255, 159, 10) : badgeBgColor,
-                    active ? retroAccentColor : cardStrokeColor,
-                    dp(14), true));
-            tvPillRetro.setTextColor(active ? textColor : subTextColor);
-        }
-        if (pillSpecial != null && tvPillSpecial != null) {
-            boolean active = !slot.isRetro;
-            pillSpecial.setBackground(createRoundedBg(
-                    active ? Color.argb(themeState == 0 ? 32 : 46, 94, 92, 230) : badgeBgColor,
-                    active ? specialAccentColor : cardStrokeColor,
-                    dp(14), true));
-            tvPillSpecial.setTextColor(active ? textColor : subTextColor);
+        if (label != null) {
+            label.setTextColor(textColor);
         }
     }
 
-    private void launchGameAt(int index) {
-        if (index < 0 || index >= gameActivities.size()) return;
-        startActivity(new Intent(GamesGalleryActivity.this, gameActivities.get(index)));
+    private void styleSectionHeader(View accentBar, TextView titleView, TextView badgeView,
+                                    int accentColor, int textColor, int subTextColor, int badgeBgColor) {
+        if (accentBar != null) {
+            GradientDrawable barBg = new GradientDrawable();
+            barBg.setColor(accentColor);
+            barBg.setCornerRadius(dp(4));
+            accentBar.setBackground(barBg);
+        }
+        if (titleView != null) {
+            titleView.setTextColor(textColor);
+        }
+        if (badgeView != null) {
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(badgeBgColor);
+            pill.setCornerRadius(dp(12));
+            badgeView.setBackground(pill);
+            badgeView.setTextColor(subTextColor);
+        }
     }
 
-    private Drawable createRoundedBg(int fillColor, int strokeColor, int radiusPx, boolean withRipple) {
+    private Drawable createCardBg(int cardColor, int strokeColor, int rippleColor) {
         GradientDrawable content = new GradientDrawable();
-        content.setColor(fillColor);
-        content.setCornerRadius(radiusPx);
+        content.setColor(cardColor);
+        content.setCornerRadius(dp(16));
         content.setStroke(dp(1), strokeColor);
 
-        if (withRipple && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             GradientDrawable mask = new GradientDrawable();
             mask.setColor(Color.WHITE);
-            mask.setCornerRadius(radiusPx);
+            mask.setCornerRadius(dp(16));
             return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
         }
         return content;
-    }
-
-    private Bitmap loadDrawableBitmap(int drawableResId) {
-        try {
-            Drawable drawable = ContextCompat.getDrawable(this, drawableResId);
-            if (drawable == null) return null;
-            if (drawable instanceof BitmapDrawable) {
-                Bitmap b = ((BitmapDrawable) drawable).getBitmap();
-                if (b != null) return b;
-            }
-            int w = drawable.getIntrinsicWidth() > 0 ? drawable.getIntrinsicWidth() : 256;
-            int h = drawable.getIntrinsicHeight() > 0 ? drawable.getIntrinsicHeight() : 256;
-            int maxDim = 256;
-            if (w > maxDim || h > maxDim) {
-                float scale = Math.min((float) maxDim / w, (float) maxDim / h);
-                w = Math.max(1, Math.round(w * scale));
-                h = Math.max(1, Math.round(h * scale));
-            }
-            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(bmp);
-            drawable.setBounds(0, 0, w, h);
-            drawable.draw(c);
-            return bmp;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    @Override
-    protected void onSaveInstanceState(@NonNull Bundle outState) {
-        super.onSaveInstanceState(outState);
-        outState.putInt(KEY_SELECTED_INDEX, selectedIndex);
     }
 
     private void setupCircularReveal(Bundle savedInstanceState) {
@@ -462,7 +309,7 @@ public class GamesGalleryActivity extends AppCompatActivity {
     }
 
     private Bitmap createThrivePreviewBitmap() {
-        int w = 256, h = 256;
+        int w = 400, h = 300;
         Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -473,40 +320,40 @@ public class GamesGalleryActivity extends AppCompatActivity {
 
         RectF cardRect = new RectF(0, 0, w, h);
         Path clipPath = new Path();
-        clipPath.addOval(cardRect, Path.Direction.CW);
+        clipPath.addRoundRect(cardRect, 44f, 44f, Path.Direction.CW);
         canvas.clipPath(clipPath);
 
         paint.setColor(Color.parseColor("#112218"));
         canvas.drawRect(cardRect, paint);
         paint.setColor(Color.parseColor("#1A3023"));
         paint.setStrokeWidth(3f);
-        for (int gx = 64; gx < w; gx += 64) canvas.drawLine(gx, 0, gx, h, paint);
-        for (int gy = 64; gy < h; gy += 64) canvas.drawLine(0, gy, w, gy, paint);
+        for (int gx = 80; gx < w; gx += 80) canvas.drawLine(gx, 0, gx, h, paint);
+        for (int gy = 80; gy < h; gy += 80) canvas.drawLine(0, gy, w, gy, paint);
 
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Color.parseColor("#1D9A50"));
-        canvas.drawCircle(36f, h * 0.24f, 48f, paint);
-        canvas.drawCircle(w * 0.80f, 36f, 44f, paint);
+        canvas.drawCircle(35f, h * 0.22f, 68f, paint);
+        canvas.drawCircle(w * 0.82f, 28f, 64f, paint);
 
         canvas.save();
-        canvas.translate(w * 0.50f, h * 0.56f);
+        canvas.translate(w * 0.42f, h * 0.58f);
         stroke.setColor(Color.parseColor("#0D1B2A"));
-        stroke.setStrokeWidth(4f);
+        stroke.setStrokeWidth(4.5f);
         paint.setColor(Color.parseColor("#1D4ED8"));
-        canvas.drawCircle(0f, 0f, 26f, paint);
-        canvas.drawCircle(0f, 0f, 26f, stroke);
+        canvas.drawCircle(0f, 0f, 28f, paint);
+        canvas.drawCircle(0f, 0f, 28f, stroke);
         canvas.restore();
         return bmp;
     }
 
     private Bitmap createDriveOnPreviewBitmap() {
-        int w = 256, h = 256;
+        int w = 400, h = 300;
         Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         RectF cardRect = new RectF(0, 0, w, h);
         Path clipPath = new Path();
-        clipPath.addOval(cardRect, Path.Direction.CW);
+        clipPath.addRoundRect(cardRect, 44f, 44f, Path.Direction.CW);
         canvas.clipPath(clipPath);
 
         paint.setColor(Color.parseColor("#88C478"));
@@ -522,9 +369,6 @@ public class GamesGalleryActivity extends AppCompatActivity {
         super.onResume();
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         enforceStatusBarIcons();
-        if (rotaryDial != null) {
-            rotaryDial.resetAfterReturn();
-        }
     }
 
     @Override
@@ -577,11 +421,11 @@ public class GamesGalleryActivity extends AppCompatActivity {
 
         TextView tvMessage = new TextView(this);
         tvMessage.setText(
-                "Explore Phase:\n" +
+                "🌍 Explore Phase:\n" +
                         "Swipe to rotate the globe and double-tap to cycle through different planets. Enjoy the relaxing view of space!\n\n" +
-                        "Alien Invasion:\n" +
+                        "🛸 Alien Invasion:\n" +
                         "Ready for a challenge? Long-press the planet to trigger an invasion! Tap incoming UFOs to destroy them before they crash into the surface and take your lives.\n\n" +
-                        "Divine Shield:\n" +
+                        "🛡️ Divine Shield:\n" +
                         "For every 25 points you score, you will unleash a majestic celestial shockwave that instantly destroys all nearby enemies."
         );
         tvMessage.setTextSize(14.5f);
