@@ -49,6 +49,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.AccelerateDecelerateInterpolator;
@@ -121,6 +122,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private static final int STYLE_QUARTER_FLOWER_LEFT = 3;
     private static final String PREF_SEARCH_BAR_STYLE = "search_bar_style";
     private static final String PREF_MAGNIFY_ENABLED = "magnify_enabled";
+    private static final String PREF_VIDEO_CONTROL_ENABLED = "video_control_enabled";
 
     private FrameLayout webViewContainer, quarterFlowerContainer;
     private QuarterFlowerView quarterFlowerView;
@@ -133,6 +135,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private int themeState;
     private int searchBarStyle = STYLE_DEFAULT_BOTTOM;
     private boolean isMagnifyEnabled = false;
+    private boolean isVideoControlEnabled = true;
 
     private ImageView btnFront, btnMenu, ivAutoScrollIcon, btnDismissSearch;
     private SearchCubeView btnGo;
@@ -173,17 +176,6 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private static final String PREF_CUSTOM_LINKS = "custom_links_json";
     private static final String PREF_SAVED_SESSION = "saved_browser_session";
 
-    private static final String MAGNIFY_ENABLE_JS =
-            "(function(){ window._ownMagnifyActive=true;" +
-                    "var fixVp=function(){ if(!window._ownMagnifyActive) return; try{ var head=document.head||document.documentElement; if(!head) return; var metas=document.querySelectorAll('meta[name=\"viewport\"],meta[name=\"VIEWPORT\"]'); if(metas.length===0){ var m=document.createElement('meta'); m.name='viewport'; m.setAttribute('data-own-orig',''); m.content='width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=10.0, user-scalable=yes'; head.appendChild(m); } else { for(var i=0;i<metas.length;i++){ var m=metas[i]; if(!m.hasAttribute('data-own-orig')) m.setAttribute('data-own-orig',m.getAttribute('content')||''); var c=(m.getAttribute('content')||'').replace(/user-scalable\\s*=\\s*[^,\\s]+/ig,'').replace(/maximum-scale\\s*=\\s*[^,\\s]+/ig,'').replace(/minimum-scale\\s*=\\s*[^,\\s]+/ig,'').replace(/,+/g,',').replace(/^,|,$/g,'').trim(); var next=(c?c+', ':'width=device-width, initial-scale=1.0, ')+'minimum-scale=0.5, maximum-scale=10.0, user-scalable=yes'; if(m.getAttribute('content')!==next) m.setAttribute('content',next); } } }catch(e){} };" +
-                    "fixVp();" +
-                    "if(!window._ownMagnifyObserver){ try{ window._ownMagnifyObserver=new MutationObserver(function(){ if(window._ownMagnifyActive) fixVp(); }); window._ownMagnifyObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['content']}); }catch(e){} }" +
-                    "if(!document.getElementById('_own_magnify_css')){ try{ var st=document.createElement('style'); st.id='_own_magnify_css'; st.textContent='html, body, * { touch-action: pan-x pan-y pinch-zoom !important; }'; (document.head||document.documentElement).appendChild(st); }catch(e){} }" +
-                    "if(!window._ownMagnifyEventHooked){ window._ownMagnifyEventHooked=true; try{ var oPD=Event.prototype.preventDefault; Event.prototype.preventDefault=function(){ if(window._ownMagnifyActive&&this&&this.touches&&this.touches.length>=2) return; return oPD.apply(this,arguments); }; }catch(e){} } })();";
-
-    private static final String MAGNIFY_DISABLE_JS =
-            "(function(){ window._ownMagnifyActive=false; try{ var st=document.getElementById('_own_magnify_css'); if(st&&st.parentNode) st.parentNode.removeChild(st); var metas=document.querySelectorAll('meta[data-own-orig]'); for(var i=0;i<metas.length;i++){ var orig=metas[i].getAttribute('data-own-orig'); if(orig) metas[i].setAttribute('content',orig); else if(metas[i].parentNode) metas[i].parentNode.removeChild(metas[i]); } }catch(e){} })();";
-
     private static final String VIDEO_DETECTOR_JS =
             "(function(){ if(window!==window.top) return; if(!window._ownVideoDetectorInstalled){ window._ownVideoDetectorInstalled=true; window._ownLastVState=''; window._ownActiveVideo=null; window._ownTickCount=0;" +
                     "var collect=function(root,out,deep){ if(!root) return; try{ var vids=root.getElementsByTagName('video'); for(var i=0;i<vids.length;i++) out.push({v:vids[i],win:root.defaultView||window,frame:null}); if(deep){ var all=root.getElementsByTagName('*'); for(var j=0;j<all.length;j++){ if(all[j].shadowRoot) collect(all[j].shadowRoot,out,true); } } var ifr=root.getElementsByTagName('iframe'); for(var k=0;k<ifr.length;k++){ try{ var doc=ifr[k].contentDocument||(ifr[k].contentWindow&&ifr[k].contentWindow.document); if(doc){ var fv=doc.getElementsByTagName('video'); for(var m=0;m<fv.length;m++) out.push({v:fv[m],win:ifr[k].contentWindow||window,frame:ifr[k]}); } }catch(e){} } }catch(e){} };" +
@@ -223,6 +215,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         isDarkTheme = (themeState != 0);
         searchBarStyle = browserPrefs.getInt(PREF_SEARCH_BAR_STYLE, STYLE_DEFAULT_BOTTOM);
         isMagnifyEnabled = browserPrefs.getBoolean(PREF_MAGNIFY_ENABLED, false);
+        isVideoControlEnabled = browserPrefs.getBoolean(PREF_VIDEO_CONTROL_ENABLED, true);
 
         int splashBgColor = (themeState == 0) ? Color.parseColor("#FFFFFF") : (themeState == 1) ? Color.parseColor("#1C1C1E") : Color.parseColor("#000000");
         FrameLayout splashOverlay = new FrameLayout(this); splashOverlay.setBackgroundColor(splashBgColor); splashOverlay.setClickable(true);
@@ -374,11 +367,26 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         Toast.makeText(this, isMagnifyEnabled ? "Magnify ON (Pinch to zoom any site)" : "Magnify OFF", Toast.LENGTH_SHORT).show();
     }
 
+    private void toggleVideoControlMode() {
+        isVideoControlEnabled = !isVideoControlEnabled;
+        browserPrefs.edit().putBoolean(PREF_VIDEO_CONTROL_ENABLED, isVideoControlEnabled).apply();
+        if (!isVideoControlEnabled) {
+            isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false;
+            disableVideoMode();
+        } else {
+            WebView cur = getCurrentWeb();
+            if (cur != null) injectVideoDetector(cur);
+        }
+        Toast.makeText(this, isVideoControlEnabled ? "Video Control: ON" : "Video Control: OFF", Toast.LENGTH_SHORT).show();
+    }
+
     private void applyMagnifyToWebView(WebView view) {
         if (view == null) return;
         WebSettings s = view.getSettings();
-        s.setSupportZoom(true); s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false);
-        view.evaluateJavascript(isMagnifyEnabled ? MAGNIFY_ENABLE_JS : MAGNIFY_DISABLE_JS, null);
+        s.setSupportZoom(!isMagnifyEnabled);
+        s.setBuiltInZoomControls(!isMagnifyEnabled);
+        s.setDisplayZoomControls(false);
+        if (!isMagnifyEnabled && view instanceof CustomWebView) ((CustomWebView) view).resetMagnify();
     }
 
     private void removeShadow(View v) {
@@ -396,7 +404,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         target.animate().alpha(0f).setDuration(200).withEndAction(() -> { target.setVisibility(View.GONE); isVideoCapsuleHidden = true; }).start();
     }
 
-    private void injectVideoDetector(WebView view) { if (view != null) view.evaluateJavascript(VIDEO_DETECTOR_JS, null); }
+    private void injectVideoDetector(WebView view) { if (view != null && isVideoControlEnabled) view.evaluateJavascript(VIDEO_DETECTOR_JS, null); }
     private boolean isQuarterFlowerMode() { return searchBarStyle == STYLE_QUARTER_FLOWER_RIGHT || searchBarStyle == STYLE_QUARTER_FLOWER_LEFT; }
 
     private void setupQuarterFlowerBar() {
@@ -444,7 +452,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
             else homeOverlay.setPadding(dp(16), dp(20), dp(16), dp(100));
         }
 
-        if (isVideoMode) {
+        if (isVideoMode && isVideoControlEnabled) {
             if (isQuarterFlowerMode()) {
                 searchCapsule.setVisibility(View.GONE);
                 alignQuarterFlowerContainer();
@@ -556,7 +564,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     }
 
     private void enableVideoMode(boolean isPlaying, boolean isMuted) {
-        if (!isFullscreen) return;
+        if (!isVideoControlEnabled || !isFullscreen) return;
         boolean wasVideoMode = isVideoMode;
         isVideoMode = true;
         updateVideoModeIcons(isPlaying, isMuted);
@@ -593,10 +601,10 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         if (isVideoMode) { isVideoMode = false; isVideoCapsuleHidden = false; isFullscreen = false; }
         else { isFullscreen = !isFullscreen; }
 
-        if (isFullscreen) {
+        if (isFullscreen && isVideoControlEnabled) {
             WebView cur = getCurrentWeb();
             if (isVideoCurrentlyPlaying) { enableVideoMode(true, isVideoCurrentlyMuted); return; }
-            if (cur != null) cur.evaluateJavascript("if(window._ownCheckVideo) window._ownCheckVideo(true);", null);
+            if (cur != null) injectVideoDetector(cur);
         }
 
         if (isQuarterFlowerMode()) {
@@ -1091,7 +1099,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         currentTabIndex = index; etSearchUrl.clearFocus();
         for (int i = 0; i < tabs.size(); i++) tabs.get(i).webView.setVisibility(i == currentTabIndex ? View.VISIBLE : View.GONE);
         WebView current = getCurrentWeb();
-        if (current != null) { updateUrlBar(current, current.getUrl()); injectVideoDetector(current); if (isMagnifyEnabled) applyMagnifyToWebView(current); }
+        if (current != null) { updateUrlBar(current, current.getUrl()); injectVideoDetector(current); applyMagnifyToWebView(current); }
         tabsOverlay.setVisibility(View.GONE); updateBackgroundBlur();
     }
 
@@ -1241,12 +1249,13 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         boolean isDesktop = current.getTag() != null && (boolean) current.getTag();
         TextView tvDesktop = createMenuItem(isDesktop ? "Switch to Mobile" : "Request Desktop Site", R.drawable.ic_desktop, textColor); tvDesktop.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, () -> toggleDesktopMode(current)));
         TextView tvMagnify = createMenuItem(isMagnifyEnabled ? "Magnify: ON" : "Magnify", R.drawable.ic_zoom_in, isMagnifyEnabled ? accentColor : textColor); tvMagnify.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::toggleMagnifyMode));
+        TextView tvVideoControl = createMenuItem(isVideoControlEnabled ? "Video Control: ON" : "Video Control: OFF", R.drawable.ic_video_settings, isVideoControlEnabled ? accentColor : textColor); tvVideoControl.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::toggleVideoControlMode));
         TextView tvCustomize = createMenuItem("Customize Bar", R.drawable.ic_dashboard_customize_24, textColor); tvCustomize.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::showCustomizeBarDialog));
         TextView tvDownloads = createMenuItem("Downloads", android.R.drawable.stat_sys_download, textColor); tvDownloads.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::openVisualDownloadsManager));
         TextView tvNewTab = createMenuItem("New Tab", R.drawable.ic_newtab, textColor); tvNewTab.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, () -> createNewTab(null, false, true)));
         TextView tvWipeData = createMenuItem("Delete All Data", android.R.drawable.ic_menu_delete, Color.parseColor("#FF3B30")); tvWipeData.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::showWipeDataConfirmation));
 
-        menuLayout.addView(tvHome); menuLayout.addView(tvReload); menuLayout.addView(tvDesktop); menuLayout.addView(tvMagnify); menuLayout.addView(tvCustomize); menuLayout.addView(tvDownloads); menuLayout.addView(tvNewTab); menuLayout.addView(tvWipeData);
+        menuLayout.addView(tvHome); menuLayout.addView(tvReload); menuLayout.addView(tvDesktop); menuLayout.addView(tvMagnify); menuLayout.addView(tvVideoControl); menuLayout.addView(tvCustomize); menuLayout.addView(tvDownloads); menuLayout.addView(tvNewTab); menuLayout.addView(tvWipeData);
         showAnchoredLiquidPopup(anchor, menuLayout, popupWindow);
     }
 
@@ -1345,7 +1354,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private class JavascriptBridge {
         private final WeakReference<WebView> webViewRef;
         JavascriptBridge(WebView webView) { this.webViewRef = new WeakReference<>(webView); }
-        @JavascriptInterface @SuppressWarnings("unused") public void onUrlChanged(String newUrl) { runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; WebView sourceWeb = webViewRef.get(); if (sourceWeb != null && sourceWeb == getCurrentWeb()) { updateUrlBar(sourceWeb, newUrl); sourceWeb.evaluateJavascript("if(window._ownCheckVideo) window._ownCheckVideo(true);", null); if (isMagnifyEnabled) applyMagnifyToWebView(sourceWeb); } }); }
+        @JavascriptInterface @SuppressWarnings("unused") public void onUrlChanged(String newUrl) { runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; WebView sourceWeb = webViewRef.get(); if (sourceWeb != null && sourceWeb == getCurrentWeb()) { updateUrlBar(sourceWeb, newUrl); if (isVideoControlEnabled) sourceWeb.evaluateJavascript("if(window._ownCheckVideo) window._ownCheckVideo(true);", null); } }); }
         @JavascriptInterface @SuppressWarnings("unused") public void processLinkText(String text) { runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE); if (clipboard != null) { clipboard.setPrimaryClip(ClipData.newPlainText("Link Text", text)); Toast.makeText(PrivateBrowserActivity.this, "Copied Link Text!", Toast.LENGTH_SHORT).show(); } }); }
         @JavascriptInterface @SuppressWarnings("unused") public void handleVideoLongPress(String videoUrl) { if (videoUrl == null || videoUrl.isEmpty()) return; runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; int dialogStyle = isDarkTheme ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert; AlertDialog.Builder b = new AlertDialog.Builder(PrivateBrowserActivity.this, dialogStyle); b.setTitle("Video Options"); String[] options = {"Copy Video Link", "Download Video (MP4)"}; b.setItems(options, (dialog, which) -> { if (which == 0) { ClipboardManager clip = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE); if (clip != null) { clip.setPrimaryClip(ClipData.newPlainText("Video URL", videoUrl)); Toast.makeText(PrivateBrowserActivity.this, "Video Link Copied!", Toast.LENGTH_SHORT).show(); } } else if (which == 1) { WebView current = getCurrentWeb(); String ua = current != null ? current.getSettings().getUserAgentString() : ""; triggerAskBeforeDownload(videoUrl, ua, null, "video/mp4", 0); } }); b.show(); }); }
 
@@ -1354,6 +1363,11 @@ public class PrivateBrowserActivity extends AppCompatActivity {
                 if (isFinishing() || isDestroyed()) return;
                 WebView sourceWeb = webViewRef.get();
                 if (sourceWeb == null || sourceWeb != getCurrentWeb()) return;
+                if (!isVideoControlEnabled) {
+                    isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false;
+                    if (isVideoMode) disableVideoMode();
+                    return;
+                }
                 if (!hasVideo) {
                     isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false;
                     disableVideoMode();
@@ -1380,7 +1394,8 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private void setupSuperSecureWebView(WebView web) {
         web.setLayerType(View.LAYER_TYPE_HARDWARE, null); WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true); settings.setGeolocationEnabled(false); settings.setAllowFileAccess(true); settings.setAllowContentAccess(true); settings.setAllowFileAccessFromFileURLs(true); settings.setAllowUniversalAccessFromFileURLs(true);
-        settings.setSaveFormData(false); settings.setDatabaseEnabled(true); settings.setDomStorageEnabled(true); settings.setMediaPlaybackRequiresUserGesture(false); settings.setCacheMode(WebSettings.LOAD_DEFAULT); settings.setSupportZoom(true); settings.setBuiltInZoomControls(true); settings.setDisplayZoomControls(false);
+        settings.setSaveFormData(false); settings.setDatabaseEnabled(true); settings.setDomStorageEnabled(true); settings.setMediaPlaybackRequiresUserGesture(false); settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setSupportZoom(!isMagnifyEnabled); settings.setBuiltInZoomControls(!isMagnifyEnabled); settings.setDisplayZoomControls(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         if (defaultUserAgent == null) defaultUserAgent = settings.getUserAgentString();
         settings.setUserAgentString("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
@@ -1414,8 +1429,8 @@ public class PrivateBrowserActivity extends AppCompatActivity {
             @Override public void onProgressChanged(WebView view, int newProgress) {
                 if (view == getCurrentWeb()) {
                     if (quarterFlowerView != null) quarterFlowerView.setLoadProgress(newProgress);
-                    if (newProgress >= 70 && newProgress < 100) { injectVideoDetector(view); if (isMagnifyEnabled) applyMagnifyToWebView(view); }
-                    if (newProgress == 100) { progressBar.setVisibility(View.GONE); if (btnGo != null) btnGo.setLoading(false); updateUrlBar(view, view.getUrl()); injectVideoDetector(view); if (isMagnifyEnabled) applyMagnifyToWebView(view); }
+                    if (newProgress >= 70 && newProgress < 100) injectVideoDetector(view);
+                    if (newProgress == 100) { progressBar.setVisibility(View.GONE); if (btnGo != null) btnGo.setLoading(false); updateUrlBar(view, view.getUrl()); injectVideoDetector(view); }
                     else { progressBar.setVisibility(View.VISIBLE); progressBar.setProgress(newProgress); if (btnGo != null) btnGo.setLoading(true); }
                 }
             }
@@ -1441,8 +1456,8 @@ public class PrivateBrowserActivity extends AppCompatActivity {
                 }
                 return super.onRenderProcessGone(view, detail);
             }
-            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) { super.doUpdateVisitedHistory(view, url, isReload); updateUrlBar(view, url); if (view == getCurrentWeb()) { injectVideoDetector(view); if (isMagnifyEnabled) applyMagnifyToWebView(view); } }
-            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) { super.onPageStarted(view, url, favicon); if (view == getCurrentWeb()) { isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false; disableVideoMode(); if (btnGo != null) btnGo.setLoading(true); updateUrlBar(view, url); } }
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) { super.doUpdateVisitedHistory(view, url, isReload); updateUrlBar(view, url); if (view == getCurrentWeb()) injectVideoDetector(view); }
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) { super.onPageStarted(view, url, favicon); if (view instanceof CustomWebView) ((CustomWebView) view).resetMagnify(); if (view == getCurrentWeb()) { isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false; disableVideoMode(); if (btnGo != null) btnGo.setLoading(true); updateUrlBar(view, url); } }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 String resolvedUrl = (view.getUrl() != null && !view.getUrl().isEmpty()) ? view.getUrl() : url; updateUrlBar(view, resolvedUrl);
@@ -1453,7 +1468,6 @@ public class PrivateBrowserActivity extends AppCompatActivity {
                 if (isDesktop != null && isDesktop) view.evaluateJavascript("try { var meta = document.querySelector('meta[name=\"viewport\"]'); if (meta) { meta.setAttribute('content', 'width=1024'); } else { var m = document.createElement('meta'); m.name = 'viewport'; m.content = 'width=1024'; document.head.appendChild(m); } } catch(e) {}", null);
                 view.evaluateJavascript("document.addEventListener('contextmenu', function(e) { if(e.target.tagName === 'VIDEO') { OwnBrowser.handleVideoLongPress(e.target.src || e.target.currentSrc); } });", null);
                 view.evaluateJavascript("(function(){ if(window !== window.top || window._ownUrlObserverInstalled) return; window._ownUrlObserverInstalled = true; var notify = function(){ try { OwnBrowser.onUrlChanged(window.location.href); } catch(e){} }; var origPush = history.pushState; history.pushState = function(){ var res = origPush.apply(this, arguments); notify(); return res; }; var origReplace = history.replaceState; history.replaceState = function(){ var res = origReplace.apply(this, arguments); notify(); return res; }; window.addEventListener('popstate', notify); window.addEventListener('hashchange', notify); notify(); })();", null);
-                if (isMagnifyEnabled) applyMagnifyToWebView(view);
                 injectVideoDetector(view);
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) { String url = request.getUrl().toString(); for (String domain : blockedDomains) if (url.contains(domain)) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream("".getBytes())); return super.shouldInterceptRequest(view, request); }
@@ -1493,7 +1507,149 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     }
 
     private class CustomWebView extends WebView {
-        public CustomWebView(@NonNull Context context) { super(context); }
+        private final int touchSlop;
+        private float magScale = 1f, magTransX = 0f, magTransY = 0f;
+        private float prevSpan = 0f, prevFocusX = 0f, prevFocusY = 0f;
+        private float downX = 0f, downY = 0f, lastPanX = 0f, lastPanY = 0f;
+        private boolean isPinching = false, isPanning = false, suppressUntilUp = false;
+
+        public CustomWebView(@NonNull Context context) {
+            super(context);
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        public void resetMagnify() {
+            magScale = 1f; magTransX = 0f; magTransY = 0f;
+            isPinching = false; isPanning = false; suppressUntilUp = false;
+            setPivotX(0f); setPivotY(0f); setScaleX(1f); setScaleY(1f); setTranslationX(0f); setTranslationY(0f);
+        }
+
+        private void clampAndApplyMagnify() {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            magScale = Math.max(1f, Math.min(6f, magScale));
+            float minX = -(magScale - 1f) * w, minY = -(magScale - 1f) * h;
+            if (magTransX > 0f) magTransX = 0f; else if (magTransX < minX) magTransX = minX;
+            if (magTransY > 0f) magTransY = 0f; else if (magTransY < minY) magTransY = minY;
+            if (magScale <= 1.005f) { magScale = 1f; magTransX = 0f; magTransY = 0f; }
+            setPivotX(0f); setPivotY(0f); setScaleX(magScale); setScaleY(magScale); setTranslationX(magTransX); setTranslationY(magTransY);
+        }
+
+        private void cancelSuperTouch(MotionEvent ev) {
+            MotionEvent cancel = MotionEvent.obtain(ev);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(cancel);
+            cancel.recycle();
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (magScale > 1f) clampAndApplyMagnify();
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (!isMagnifyEnabled) {
+                if (magScale > 1f) resetMagnify();
+                return super.dispatchTouchEvent(ev);
+            }
+
+            MotionEvent cev = MotionEvent.obtain(ev);
+            cev.transform(getMatrix());
+            try {
+                int action = cev.getActionMasked();
+                int count = cev.getPointerCount();
+
+                if (count >= 2) {
+                    float x0 = cev.getX(0), y0 = cev.getY(0), x1 = cev.getX(1), y1 = cev.getY(1);
+                    float fx = (x0 + x1) * 0.5f, fy = (y0 + y1) * 0.5f;
+                    float span = (float) Math.hypot(x1 - x0, y1 - y0);
+
+                    if (!isPinching) {
+                        if (!isPanning) cancelSuperTouch(ev);
+                        isPinching = true; isPanning = false; suppressUntilUp = true;
+                        prevSpan = span; prevFocusX = fx; prevFocusY = fy;
+                        return true;
+                    }
+
+                    if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                        prevSpan = span; prevFocusX = fx; prevFocusY = fy;
+                        return true;
+                    }
+
+                    if (action == MotionEvent.ACTION_POINTER_UP) {
+                        if (count == 2) {
+                            int rem = (cev.getActionIndex() == 0) ? 1 : 0;
+                            lastPanX = cev.getX(rem); lastPanY = cev.getY(rem);
+                            isPinching = false;
+                            if (magScale > 1.01f) isPanning = true;
+                        } else {
+                            int idx0 = (cev.getActionIndex() == 0) ? 1 : 0;
+                            int idx1 = (cev.getActionIndex() <= 1) ? 2 : 1;
+                            float nx0 = cev.getX(idx0), ny0 = cev.getY(idx0), nx1 = cev.getX(idx1), ny1 = cev.getY(idx1);
+                            prevFocusX = (nx0 + nx1) * 0.5f; prevFocusY = (ny0 + ny1) * 0.5f;
+                            prevSpan = (float) Math.hypot(nx1 - nx0, ny1 - ny0);
+                        }
+                        return true;
+                    }
+
+                    if (action == MotionEvent.ACTION_MOVE && prevSpan > 10f && span > 10f) {
+                        float vx = (prevFocusX - magTransX) / magScale;
+                        float vy = (prevFocusY - magTransY) / magScale;
+                        magScale = Math.max(1f, Math.min(6f, magScale * (span / prevSpan)));
+                        magTransX = fx - vx * magScale;
+                        magTransY = fy - vy * magScale;
+                        clampAndApplyMagnify();
+                        prevSpan = span; prevFocusX = fx; prevFocusY = fy;
+                    }
+                    return true;
+                }
+
+                if (action == MotionEvent.ACTION_DOWN) {
+                    isPinching = false; isPanning = false; suppressUntilUp = false;
+                    downX = lastPanX = cev.getX(); downY = lastPanY = cev.getY();
+                    return super.dispatchTouchEvent(ev);
+                }
+
+                if (action == MotionEvent.ACTION_MOVE) {
+                    if (isPinching) return true;
+                    if (magScale > 1.01f) {
+                        float cx = cev.getX(), cy = cev.getY();
+                        if (!isPanning) {
+                            if (Math.hypot(cx - downX, cy - downY) > touchSlop) {
+                                isPanning = true; suppressUntilUp = true;
+                                cancelSuperTouch(ev);
+                                lastPanX = cx; lastPanY = cy;
+                                return true;
+                            }
+                            return super.dispatchTouchEvent(ev);
+                        }
+                        float dx = cx - lastPanX, dy = cy - lastPanY;
+                        float oldX = magTransX, oldY = magTransY;
+                        magTransX += dx; magTransY += dy;
+                        clampAndApplyMagnify();
+                        float remX = dx - (magTransX - oldX), remY = dy - (magTransY - oldY);
+                        if (Math.abs(remX) > 0.5f || Math.abs(remY) > 0.5f) scrollBy(Math.round(-remX / magScale), Math.round(-remY / magScale));
+                        lastPanX = cx; lastPanY = cy;
+                        return true;
+                    }
+                    if (suppressUntilUp) return true;
+                    return super.dispatchTouchEvent(ev);
+                }
+
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    boolean wasConsumed = isPinching || isPanning || suppressUntilUp;
+                    isPinching = false; isPanning = false; suppressUntilUp = false;
+                    if (magScale < 1.04f) resetMagnify();
+                    if (wasConsumed) return true;
+                    return super.dispatchTouchEvent(ev);
+                }
+
+                return super.dispatchTouchEvent(ev);
+            } finally {
+                cev.recycle();
+            }
+        }
+
         @Override public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
             InputConnection ic = super.onCreateInputConnection(outAttrs); if (ic == null) return null;
             EditorInfoCompat.setContentMimeTypes(outAttrs, new String[]{"image/png", "image/gif", "image/jpeg", "image/webp", "image/*"});
