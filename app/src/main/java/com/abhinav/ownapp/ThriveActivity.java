@@ -495,7 +495,7 @@ public class ThriveActivity extends AppCompatActivity {
     }
 
     // =========================================================================
-    // THEME-AWARE GAME OVER DASHBOARD (UNIFORM SPACING & CENTERED PIE CHART)
+    // THEME-AWARE GAME OVER DASHBOARD (19-WEAPON 5x4 GRID & CENTERED PIE CHART)
     // =========================================================================
     public static class GameOverStatsView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -507,12 +507,18 @@ public class ThriveActivity extends AppCompatActivity {
         private final int themeState;
 
         private int bestEasy, bestMed, bestDiff, gamesEasy, gamesMed, gamesDiff, killsDone, activeDiff;
-        private final int[] weaponUsage = new int[9];
+        private final int[] weaponUsage = new int[ThriveWeaponPack.TOTAL_PLAYER_WEAPONS];
         private Bitmap deathSnapshot;
         private BitmapShader snapShader;
         private String deathCauseText = "Killed in Action";
 
-        private static final String[] GUN_LABELS = { "Knife", "Eagle", "M-Gun", "Shotgun", "Rocket", "Flame", "Sniper", "Laser", "Electric" };
+        private static final String[] GUN_LABELS = {
+                "Knife", "Eagle", "M-Gun", "Shotgn", "Rocket", "Flame",
+                "Sniper", "Laser", "Tesla", "MiniG", "Grenad", "X-Bow",
+                "Railgn", "Cryo", "Plasma", "Acid", "Ripper", "Vortex",
+                "D-SMG", "AK-47", "M4A1", "P90", "Barret", "AA-12",
+                "Tommy", "Python", "Vector", "Javeln", "Katana"
+        };
 
         public GameOverStatsView(Context context, int themeState) {
             super(context);
@@ -526,7 +532,8 @@ public class ThriveActivity extends AppCompatActivity {
             this.bestEasy = bEasy; this.bestMed = bMed; this.bestDiff = bDiff;
             this.gamesEasy = gEasy; this.gamesMed = gMed; this.gamesDiff = gDiff;
             this.killsDone = kills; this.activeDiff = currentDiff;
-            if (usage != null && usage.length == 9) System.arraycopy(usage, 0, this.weaponUsage, 0, 9);
+            for (int i = 0; i < this.weaponUsage.length; i++) this.weaponUsage[i] = 0;
+            if (usage != null) System.arraycopy(usage, 0, this.weaponUsage, 0, Math.min(usage.length, this.weaponUsage.length));
             this.deathSnapshot = snapshot;
             this.snapShader = (snapshot != null && !snapshot.isRecycled()) ? new BitmapShader(snapshot, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) : null;
             this.deathCauseText = (deathCause != null && !deathCause.isEmpty()) ? deathCause : "Killed in Action";
@@ -539,7 +546,6 @@ public class ThriveActivity extends AppCompatActivity {
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            // Distinct Palettes per Mode: Light (0), Moonlight Dark (1), Space AMOLED (2)
             int panelBg, panelStroke, textMain, textSub, colEasy, colMed, colDiff, activeShotCol;
             if (themeState == 0) {
                 panelBg = Color.parseColor("#E2ECE0"); panelStroke = Color.parseColor("#C5D9C1");
@@ -560,8 +566,8 @@ public class ThriveActivity extends AppCompatActivity {
 
             float gap = 8f * dp;
 
-            // 1. LEFT PANEL: Last Bullet Death Screenshot + Death Cause Pill
-            float snapW = Math.min(h * 0.86f, w * 0.30f);
+            // 1. LEFT PANEL: Death Snapshot + Cause Pill
+            float snapW = Math.min(h * 0.84f, w * 0.28f);
             rect.set(0, 0, snapW, h);
             paint.setStyle(Paint.Style.FILL); paint.setColor(panelBg);
             canvas.drawRoundRect(rect, 16f * dp, 16f * dp, paint);
@@ -591,10 +597,10 @@ public class ThriveActivity extends AppCompatActivity {
             paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#D9000000"));
             RectF tagRect = new RectF(imgPad + 6f * dp, imgPad + 6f * dp, snapW - imgPad - 6f * dp, imgPad + 26f * dp);
             canvas.drawRoundRect(tagRect, 8f * dp, 8f * dp, paint);
-            textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(8.2f * dp); textPaint.setColor(Color.parseColor("#FF8787"));
+            textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(8.0f * dp); textPaint.setColor(Color.parseColor("#FF8787"));
             canvas.drawText(deathCauseText, tagRect.centerX(), tagRect.centerY() + 3f * dp, textPaint);
 
-            // 2. CENTER AREA: High Scores (Top Row) + Uniformly Spaced Pie Chart & Weapon Shots Grid
+            // 2. CENTER AREA: High Scores (Top Row) + Pie Chart & 19-Weapon Shots Grid
             float centerX = snapW + gap, centerW = w - centerX;
             float boxW = (centerW - gap * 2f) / 3f, boxH = 44f * dp;
             String[] titles = {"EASY BEST", "MEDIUM BEST", "DIFFICULT BEST"};
@@ -617,24 +623,23 @@ public class ThriveActivity extends AppCompatActivity {
             }
 
             float secTop = boxH + gap, secH = h - secTop;
-            float pieCardW = centerW * 0.44f, shotsCardW = centerW - pieCardW - gap;
+            float pieCardW = centerW * 0.34f, shotsCardW = centerW - pieCardW - gap;
 
-            // Center-Left Card: Games Played Donut Pie Chart with Mathematically Uniform Vertical Spacing
+            // Center-Left Card: Games Played Donut Pie Chart
             rect.set(centerX, secTop, centerX + pieCardW, secTop + secH);
             paint.setStyle(Paint.Style.FILL); paint.setColor(panelBg);
             canvas.drawRoundRect(rect, 15f * dp, 15f * dp, paint);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.1f * dp); paint.setColor(panelStroke);
             canvas.drawRoundRect(rect, 15f * dp, 15f * dp, paint);
 
-            float titleH = 10f * dp, legRowStep = 13.0f * dp, legBlockH = legRowStep * 2f + 9f * dp;
+            float titleH = 10f * dp, legRowStep = 12.5f * dp, legBlockH = legRowStep * 2f + 9f * dp;
             float maxPieDiam = Math.min(pieCardW * 0.62f, (secH - titleH - legBlockH) * 0.56f);
-            float pieR = Math.max(18f * dp, maxPieDiam / 2f);
-            // Distribute remaining vertical space into 4 equal gaps: Top, Title->Pie, Pie->Legend, Bottom!
-            float uniformGap = Math.max(6f * dp, (secH - (titleH + pieR * 2f + legBlockH)) / 4f);
+            float pieR = Math.max(16f * dp, maxPieDiam / 2f);
+            float uniformGap = Math.max(5f * dp, (secH - (titleH + pieR * 2f + legBlockH)) / 4f);
 
             float pieCX = centerX + pieCardW / 2f;
             float titleBaseY = secTop + uniformGap + titleH - 1f * dp;
-            textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(9.2f * dp); textPaint.setColor(textMain);
+            textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(8.8f * dp); textPaint.setColor(textMain);
             canvas.drawText("GAMES PLAYED", pieCX, titleBaseY, textPaint);
 
             float pieCY = secTop + uniformGap + titleH + uniformGap + pieR;
@@ -655,14 +660,13 @@ public class ThriveActivity extends AppCompatActivity {
                 }
             }
             paint.setColor(panelBg); canvas.drawCircle(pieCX, pieCY, pieR * 0.52f, paint);
-            textPaint.setTextSize(10f * dp); textPaint.setColor(textMain);
-            canvas.drawText(String.valueOf(totalGames), pieCX, pieCY + 3.6f * dp, textPaint);
+            textPaint.setTextSize(9.6f * dp); textPaint.setColor(textMain);
+            canvas.drawText(String.valueOf(totalGames), pieCX, pieCY + 3.4f * dp, textPaint);
 
-            // Centered Legend Block below Pie Chart with matching bottom padding
-            float legFirstRowY = pieCY + pieR + uniformGap + 8f * dp;
+            float legFirstRowY = pieCY + pieR + uniformGap + 7.5f * dp;
             int[] counts = {gamesEasy, gamesMed, gamesDiff};
             String[] modeNames = {"Easy: ", "Med: ", "Diff: "};
-            textPaint.setTextSize(8.4f * dp);
+            textPaint.setTextSize(7.8f * dp);
             float maxLegW = 0f;
             String[] legStrings = new String[3];
             for (int i = 0; i < 3; i++) {
@@ -670,16 +674,16 @@ public class ThriveActivity extends AppCompatActivity {
                 legStrings[i] = modeNames[i] + counts[i] + " (" + pct + "%)";
                 maxLegW = Math.max(maxLegW, textPaint.measureText(legStrings[i]));
             }
-            float blockLeft = pieCX - (maxLegW + 10f * dp) / 2f;
+            float blockLeft = pieCX - (maxLegW + 9f * dp) / 2f;
             textPaint.setTextAlign(Paint.Align.LEFT);
             for (int i = 0; i < 3; i++) {
                 float ly = legFirstRowY + i * legRowStep;
-                paint.setColor(accents[i]); canvas.drawCircle(blockLeft + 3f * dp, ly - 3.0f * dp, 3.2f * dp, paint);
+                paint.setColor(accents[i]); canvas.drawCircle(blockLeft + 2.8f * dp, ly - 2.8f * dp, 2.8f * dp, paint);
                 textPaint.setColor(textMain);
-                canvas.drawText(legStrings[i], blockLeft + 10f * dp, ly, textPaint);
+                canvas.drawText(legStrings[i], blockLeft + 9f * dp, ly, textPaint);
             }
 
-            // Center-Right Card: 3x3 Weapon Shots Used Grid with Uniform Vertical & Horizontal Spacing
+            // Center-Right Card: 5x4 Weapon Shots Used Grid (19 Weapons)
             float rightX = centerX + pieCardW + gap;
             rect.set(rightX, secTop, rightX + shotsCardW, secTop + secH);
             paint.setStyle(Paint.Style.FILL); paint.setColor(panelBg);
@@ -687,19 +691,24 @@ public class ThriveActivity extends AppCompatActivity {
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.1f * dp); paint.setColor(panelStroke);
             canvas.drawRoundRect(rect, 15f * dp, 15f * dp, paint);
 
-            textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(9.2f * dp); textPaint.setColor(textMain);
+            textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(8.8f * dp); textPaint.setColor(textMain);
             canvas.drawText("WEAPON SHOTS USED", rightX + shotsCardW / 2f, titleBaseY, textPaint);
 
-            float gridTop = titleBaseY + uniformGap * 0.8f;
-            float gridBottom = secTop + secH - uniformGap * 0.8f;
-            float gridH = gridBottom - gridTop, cellW = shotsCardW / 3f, cellH = gridH / 3f;
-            for (int i = 0; i < 9; i++) {
-                int r = i / 3, c = i % 3;
-                float cx = rightX + c * cellW + cellW / 2f, cy = gridTop + r * cellH + cellH / 2f;
-                textPaint.setTextSize(8.2f * dp); textPaint.setColor(textSub);
-                canvas.drawText(GUN_LABELS[i], cx, cy - 2.5f * dp, textPaint);
-                textPaint.setTextSize(11.8f * dp); textPaint.setColor(weaponUsage[i] > 0 ? activeShotCol : textMain);
-                canvas.drawText(String.valueOf(weaponUsage[i]), cx, cy + 11.0f * dp, textPaint);
+            float padX = 5f * dp;
+            float gridTop = titleBaseY + uniformGap * 0.65f;
+            float gridBottom = secTop + secH - uniformGap * 0.65f;
+            float gridW = shotsCardW - padX * 2f, gridH = gridBottom - gridTop;
+            int cols = 6, rows = 5;
+            float cellW = gridW / cols, cellH = gridH / rows;
+
+            for (int i = 0; i < GUN_LABELS.length; i++) {
+                int r = i / cols, c = i % cols;
+                float cx = rightX + padX + c * cellW + cellW / 2f;
+                float cy = gridTop + r * cellH + cellH / 2f;
+                textPaint.setTextSize(6.2f * dp); textPaint.setColor(textSub);
+                canvas.drawText(GUN_LABELS[i], cx, cy - 1.4f * dp, textPaint);
+                textPaint.setTextSize(8.4f * dp); textPaint.setColor(weaponUsage[i] > 0 ? activeShotCol : textMain);
+                canvas.drawText(String.valueOf(weaponUsage[i]), cx, cy + 7.2f * dp, textPaint);
             }
         }
     }

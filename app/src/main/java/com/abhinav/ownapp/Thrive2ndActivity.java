@@ -82,11 +82,39 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
 
     private int currentWeapon = WEAPON_EAGLE, lastFirearmWeapon = WEAPON_EAGLE, lastFirearmAmmo = -1, currentAmmo = -1;
     private int killStreak = 0, killsThisGame = 0;
-    private final int[] weaponShotsUsed = new int[9];
+    private final int[] weaponShotsUsed = new int[ThriveWeaponPack.TOTAL_PLAYER_WEAPONS];
     private long lastKillTime = 0, streakBannerUntil = 0;
     private String streakBannerText = "", lastDeathCause = "Killed in Action";
 
+    private static final int[] ALL_PLAYER_WEAPONS = {
+            WEAPON_KNIFE, WEAPON_EAGLE, WEAPON_MACHINE_GUN, WEAPON_SHOTGUN,
+            WEAPON_ROCKET, WEAPON_FLAMETHROWER, WEAPON_SNIPER, WEAPON_LASER,
+            WEAPON_ELECTRIC, ThriveWeaponPack.WEAPON_MINIGUN, ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER,
+            ThriveWeaponPack.WEAPON_CROSSBOW, ThriveWeaponPack.WEAPON_RAILGUN, ThriveWeaponPack.WEAPON_CRYO_CANNON,
+            ThriveWeaponPack.WEAPON_PLASMA_RIFLE, ThriveWeaponPack.WEAPON_ACID_SPRAYER,
+            ThriveWeaponPack.WEAPON_SAWBLADE, ThriveWeaponPack.WEAPON_GRAVITY_GUN, ThriveWeaponPack.WEAPON_DUAL_SMG,
+            ThriveRealWeaponPack.WEAPON_AK47, ThriveRealWeaponPack.WEAPON_M4A1, ThriveRealWeaponPack.WEAPON_P90,
+            ThriveRealWeaponPack.WEAPON_BARRETT, ThriveRealWeaponPack.WEAPON_AA12, ThriveRealWeaponPack.WEAPON_TOMMY,
+            ThriveRealWeaponPack.WEAPON_REVOLVER, ThriveRealWeaponPack.WEAPON_VECTOR, ThriveRealWeaponPack.WEAPON_JAVELIN,
+            ThriveRealWeaponPack.WEAPON_KATANA
+    };
+    private int revolverShotCounter = 0;
     private final RectF rightWeaponCardRect = new RectF(), rightKnifeBtnRect = new RectF();
+    private final RectF weaponPickerPanelRect = new RectF();
+    private final RectF[] weaponPickerSlotRects = new RectF[ALL_PLAYER_WEAPONS.length];
+    private boolean weaponPickerOpen = false, weaponPillLongPressed = false;
+    private int weaponPillPointerId = -1;
+    private final Runnable weaponPickerLongPressRunnable = () -> {
+        if (!this.gameOver && !this.paused && weaponPillPointerId != -1) {
+            weaponPillLongPressed = true;
+            weaponPickerOpen = true;
+            aimPointerId = -1;
+            isShooting = false;
+            triggerVibration(35);
+            playBeep(ToneGenerator.TONE_PROP_ACK, 40);
+            invalidate();
+        }
+    };
     private int movePointerId = -1, aimPointerId = -1;
     private float moveOriginX, moveOriginY, moveCurX, moveCurY, moveDX = 0f, moveDY = 0f, aimOriginX, aimOriginY, aimCurX, aimCurY;
     private boolean isShooting = false, isCapturingSnapshot = false;
@@ -101,6 +129,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private final List<GrassPatch> grassPatches = new ArrayList<>();
     private final List<Star> stars = new ArrayList<>();
     private final List<Bullet> bullets = new ArrayList<>();
+    private final List<Bullet> pendingBullets = new ArrayList<>();
     private final List<LaserBeam> laserBeams = new ArrayList<>();
     private final List<LightningBolt> lightningBolts = new ArrayList<>();
     private final List<Enemy> enemies = new ArrayList<>();
@@ -126,6 +155,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         this.vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
         this.assassinCloseShieldRadius = 128f * dp;
         this.scopeDash = new DashPathEffect(new float[]{10f * dp, 7f * dp}, 0f);
+        for (int i = 0; i < weaponPickerSlotRects.length; i++) weaponPickerSlotRects[i] = new RectF();
 
         if (isSunnyDay) {
             groundColor = Color.parseColor("#88C478"); gridColor = Color.parseColor("#75B265");
@@ -190,6 +220,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         Choreographer.getInstance().removeFrameCallback(this);
+        removeCallbacks(weaponPickerLongPressRunnable);
         if (audioExecutor != null) { audioExecutor.shutdown(); audioExecutor = null; }
         if (toneGenerator != null) { toneGenerator.release(); toneGenerator = null; }
         if (announcerTts != null) {
@@ -273,6 +304,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private float getWeaponWeightSpeedMultiplier(int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) return ThriveWeaponPack.getWeightSpeedMultiplier(weaponType);
         switch (weaponType) {
             case WEAPON_KNIFE: return 1.25f; case WEAPON_EAGLE: return 1.05f; case WEAPON_SHOTGUN: return 0.94f;
             case WEAPON_ELECTRIC: return 0.92f; case WEAPON_LASER: return 0.90f; case WEAPON_MACHINE_GUN: return 0.85f;
@@ -282,6 +314,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private float getWeaponScopeDistance(int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) return ThriveWeaponPack.getScopeDistance(weaponType, dp);
         switch (weaponType) {
             case WEAPON_KNIFE: return 85f * dp; case WEAPON_SHOTGUN: return 210f * dp; case WEAPON_FLAMETHROWER: return 240f * dp;
             case WEAPON_ELECTRIC: return 340f * dp; case WEAPON_EAGLE: return 380f * dp; case WEAPON_MACHINE_GUN: return 440f * dp;
@@ -291,6 +324,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private float getWeaponTargetCameraZoom(int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) return ThriveWeaponPack.getTargetCameraZoom(weaponType);
         switch (weaponType) {
             case WEAPON_KNIFE: case WEAPON_SHOTGUN: return 1.05f; case WEAPON_FLAMETHROWER: return 1.02f;
             case WEAPON_EAGLE: case WEAPON_ELECTRIC: return 1.00f; case WEAPON_MACHINE_GUN: return 0.95f;
@@ -330,8 +364,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
 
         currentWeapon = WEAPON_EAGLE; lastFirearmWeapon = WEAPON_EAGLE; lastFirearmAmmo = -1; currentAmmo = -1; streakBannerText = "";
         movePointerId = -1; aimPointerId = -1; moveDX = 0f; moveDY = 0f; isShooting = false;
+        removeCallbacks(weaponPickerLongPressRunnable);
+        weaponPickerOpen = false; weaponPillPointerId = -1; weaponPillLongPressed = false;
 
-        bullets.clear(); laserBeams.clear(); lightningBolts.clear(); enemies.clear();
+        bullets.clear(); pendingBullets.clear(); laserBeams.clear(); lightningBolts.clear(); enemies.clear();
         pickups.clear(); particles.clear(); shells.clear(); floatingTexts.clear();
         shockwaves.clear(); obstacles.clear(); meadowGlades.clear(); grassPatches.clear(); stars.clear();
         outZoneDecorations.clear();
@@ -364,8 +400,9 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             }
         }
 
-        for (int kind = 2; kind <= 8; kind++) {
-            float angle = (float) ((kind - 2) * (Math.PI * 2 / 7.0)), dist = (210f + (float) Math.random() * 240f) * dp;
+        for (int i = 0; i < 12; i++) {
+            int kind = (i < 7) ? (19 + (int) (Math.random() * 10)) : (2 + (int) (Math.random() * 27));
+            float angle = (float) (i * (Math.PI * 2 / 12.0)), dist = (210f + (float) Math.random() * 340f) * dp;
             float[] safePos = pushOutOfObstacles((float) Math.cos(angle) * dist, (float) Math.sin(angle) * dist, 26f * dp);
             pickups.add(new Pickup(safePos[0], safePos[1], kind));
         }
@@ -412,7 +449,11 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         return new float[]{x, y};
     }
 
-    public void pauseGame() { paused = true; movePointerId = -1; aimPointerId = -1; moveDX = 0f; moveDY = 0f; isShooting = false; }
+    public void pauseGame() {
+        paused = true; movePointerId = -1; aimPointerId = -1; moveDX = 0f; moveDY = 0f; isShooting = false;
+        removeCallbacks(weaponPickerLongPressRunnable);
+        weaponPickerOpen = false; weaponPillPointerId = -1; weaponPillLongPressed = false;
+    }
     public void resumeGame() { paused = false; touchCooldown = System.currentTimeMillis() + 300; Choreographer.getInstance().removeFrameCallback(this); Choreographer.getInstance().postFrameCallback(this); }
 
     private void playBeep(int toneType, int durationMs) {
@@ -461,6 +502,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private long[] lastSoundTimeMs = new long[100];
 
     private void playSynthesizedWeaponSound(final int soundType, final int extraParam) {
+        if (ThriveWeaponPack.isNewWeapon(soundType)) {
+            ThriveWeaponPack.playWeaponSound(audioExecutor, musicEnabled, soundType, lastSoundTimeMs);
+            return;
+        }
         if (!musicEnabled || audioExecutor == null) return;
 
         long now = System.currentTimeMillis();
@@ -575,6 +620,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private void vibrateForWeapon(int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) {
+            ThriveWeaponPack.vibrateForWeapon(vibrator, vibrationEnabled, weaponType);
+            return;
+        }
         if (!vibrationEnabled || vibrator == null || !vibrator.hasVibrator()) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -604,16 +653,22 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
 
     private void equipWeapon(int weaponType) {
         currentWeapon = weaponType;
-        switch (weaponType) {
-            case WEAPON_KNIFE: currentAmmo = -1; break;
-            case WEAPON_EAGLE: currentAmmo = -1; lastFirearmWeapon = WEAPON_EAGLE; lastFirearmAmmo = -1; break;
-            case WEAPON_MACHINE_GUN: currentAmmo = 80; lastFirearmWeapon = WEAPON_MACHINE_GUN; lastFirearmAmmo = 80; break;
-            case WEAPON_SHOTGUN: currentAmmo = 26; lastFirearmWeapon = WEAPON_SHOTGUN; lastFirearmAmmo = 26; break;
-            case WEAPON_ROCKET: currentAmmo = 12; lastFirearmWeapon = WEAPON_ROCKET; lastFirearmAmmo = 12; break;
-            case WEAPON_FLAMETHROWER: currentAmmo = 120; lastFirearmWeapon = WEAPON_FLAMETHROWER; lastFirearmAmmo = 120; break;
-            case WEAPON_SNIPER: currentAmmo = 3; lastFirearmWeapon = WEAPON_SNIPER; lastFirearmAmmo = 3; break;
-            case WEAPON_LASER: currentAmmo = 45; lastFirearmWeapon = WEAPON_LASER; lastFirearmAmmo = 45; break;
-            case WEAPON_ELECTRIC: currentAmmo = 35; lastFirearmWeapon = WEAPON_ELECTRIC; lastFirearmAmmo = 35; break;
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) {
+            currentAmmo = ThriveWeaponPack.getDefaultAmmo(weaponType);
+            lastFirearmWeapon = weaponType;
+            lastFirearmAmmo = currentAmmo;
+        } else {
+            switch (weaponType) {
+                case WEAPON_KNIFE: currentAmmo = -1; break;
+                case WEAPON_EAGLE: currentAmmo = -1; lastFirearmWeapon = WEAPON_EAGLE; lastFirearmAmmo = -1; break;
+                case WEAPON_MACHINE_GUN: currentAmmo = 80; lastFirearmWeapon = WEAPON_MACHINE_GUN; lastFirearmAmmo = 80; break;
+                case WEAPON_SHOTGUN: currentAmmo = 26; lastFirearmWeapon = WEAPON_SHOTGUN; lastFirearmAmmo = 26; break;
+                case WEAPON_ROCKET: currentAmmo = 12; lastFirearmWeapon = WEAPON_ROCKET; lastFirearmAmmo = 12; break;
+                case WEAPON_FLAMETHROWER: currentAmmo = 120; lastFirearmWeapon = WEAPON_FLAMETHROWER; lastFirearmAmmo = 120; break;
+                case WEAPON_SNIPER: currentAmmo = 3; lastFirearmWeapon = WEAPON_SNIPER; lastFirearmAmmo = 3; break;
+                case WEAPON_LASER: currentAmmo = 45; lastFirearmWeapon = WEAPON_LASER; lastFirearmAmmo = 45; break;
+                case WEAPON_ELECTRIC: currentAmmo = 35; lastFirearmWeapon = WEAPON_ELECTRIC; lastFirearmAmmo = 35; break;
+            }
         }
         triggerVibration(30); playBeep(ToneGenerator.TONE_PROP_ACK, 45);
     }
@@ -625,6 +680,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private long getCurrentWeaponCooldown() {
+        if (ThriveWeaponPack.isNewWeapon(currentWeapon)) return ThriveWeaponPack.getCooldownMs(currentWeapon);
         switch (currentWeapon) {
             case WEAPON_FLAMETHROWER: return 48L; case WEAPON_MACHINE_GUN: return 85L; case WEAPON_EAGLE: return 225L;
             case WEAPON_KNIFE: return 235L; case WEAPON_LASER: return 310L; case WEAPON_ELECTRIC: return 380L;
@@ -634,6 +690,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private String getWeaponShortName(int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) return ThriveWeaponPack.getShortName(weaponType);
         switch (weaponType) {
             case WEAPON_KNIFE: return "Bowie Knife"; case WEAPON_MACHINE_GUN: return "Machine Gun"; case WEAPON_SHOTGUN: return "Shotgun";
             case WEAPON_ROCKET: return "Rocket RPG"; case WEAPON_FLAMETHROWER: return "Flamethrower"; case WEAPON_SNIPER: return "Sniper Gun";
@@ -642,6 +699,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private String getWeaponPowerDetails(int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) return ThriveWeaponPack.getPowerDetails(weaponType);
         switch (weaponType) {
             case WEAPON_KNIFE: return "DMG: 65 • Short Scope"; case WEAPON_MACHINE_GUN: return "DMG: 19 • Rapid Auto";
             case WEAPON_SHOTGUN: return "DMG: 22x6 • Short Scope"; case WEAPON_ROCKET: return "DMG: 130 • AoE Blast";
@@ -664,6 +722,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         return best;
     }
 
+
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
@@ -671,14 +730,45 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         int action = event.getActionMasked(), index = event.getActionIndex(), pointerId = event.getPointerId(index);
         float tx = event.getX(index), ty = event.getY(index), maxJoyRadius = 56f * dp;
 
+        // 1. Handle taps while the icon-only weapon picker is open
+        if (weaponPickerOpen) {
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                for (int i = 0; i < weaponPickerSlotRects.length; i++) {
+                    if (weaponPickerSlotRects[i].contains(tx, ty)) {
+                        equipWeapon(ALL_PLAYER_WEAPONS[i]);
+                        weaponPickerOpen = false;
+                        invalidate();
+                        return true;
+                    }
+                }
+                if (!weaponPickerPanelRect.contains(tx, ty) || rightWeaponCardRect.contains(tx, ty)) {
+                    weaponPickerOpen = false;
+                    invalidate();
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (pointerId == weaponPillPointerId || action == MotionEvent.ACTION_CANCEL) {
+                    removeCallbacks(weaponPickerLongPressRunnable);
+                    weaponPillPointerId = -1;
+                }
+                if (pointerId == movePointerId || action == MotionEvent.ACTION_CANCEL) { movePointerId = -1; moveDX = 0f; moveDY = 0f; }
+                if (pointerId == aimPointerId || action == MotionEvent.ACTION_CANCEL) { aimPointerId = -1; isShooting = false; }
+            }
+            return true;
+        }
+
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (rightKnifeBtnRect.contains(tx, ty)) { toggleKnifeQuickSwap(); return true; }
                 if (rightWeaponCardRect.contains(tx, ty)) {
-                    equipWeapon((currentWeapon == WEAPON_ELECTRIC) ? WEAPON_KNIFE : (currentWeapon + 1));
+                    weaponPillPointerId = pointerId;
+                    weaponPillLongPressed = false;
+                    removeCallbacks(weaponPickerLongPressRunnable);
+                    postDelayed(weaponPickerLongPressRunnable, 380L);
                     return true;
                 }
+                if (rightKnifeBtnRect.contains(tx, ty)) { toggleKnifeQuickSwap(); return true; }
                 if (!playing) {
                     playing = true; lastEnemySpawnTime = System.currentTimeMillis(); lastCrateSpawnTime = System.currentTimeMillis();
                     if (listener != null) listener.onGameStarted();
@@ -697,7 +787,14 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             case MotionEvent.ACTION_MOVE:
                 for (int i = 0; i < event.getPointerCount(); i++) {
                     int pid = event.getPointerId(i); float px = event.getX(i), py = event.getY(i);
-                    if (pid == movePointerId) {
+                    if (pid == weaponPillPointerId) {
+                        float slop = 18f * dp;
+                        if (px < rightWeaponCardRect.left - slop || px > rightWeaponCardRect.right + slop
+                                || py < rightWeaponCardRect.top - slop || py > rightWeaponCardRect.bottom + slop) {
+                            removeCallbacks(weaponPickerLongPressRunnable);
+                            weaponPillPointerId = -1;
+                        }
+                    } else if (pid == movePointerId) {
                         float dx = px - moveOriginX, dy = py - moveOriginY, dist = (float) Math.hypot(dx, dy);
                         if (dist > maxJoyRadius) { dx = (dx / dist) * maxJoyRadius; dy = (dy / dist) * maxJoyRadius; }
                         moveCurX = moveOriginX + dx; moveCurY = moveOriginY + dy; moveDX = dx / maxJoyRadius; moveDY = dy / maxJoyRadius;
@@ -719,6 +816,15 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_CANCEL:
+                if (pointerId == weaponPillPointerId || action == MotionEvent.ACTION_CANCEL) {
+                    removeCallbacks(weaponPickerLongPressRunnable);
+                    boolean wasShortTap = (action != MotionEvent.ACTION_CANCEL
+                            && !weaponPillLongPressed
+                            && rightWeaponCardRect.contains(tx, ty));
+                    weaponPillPointerId = -1;
+                    if (wasShortTap) equipWeapon(ThriveWeaponPack.getNextPlayerWeapon(currentWeapon));
+                    if (action != MotionEvent.ACTION_CANCEL) return true;
+                }
                 if (pointerId == movePointerId || action == MotionEvent.ACTION_CANCEL) { movePointerId = -1; moveDX = 0f; moveDY = 0f; }
                 if (pointerId == aimPointerId || action == MotionEvent.ACTION_CANCEL) { aimPointerId = -1; isShooting = false; }
                 break;
@@ -841,9 +947,79 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
     }
 
+    private void fireRailgunBeam(float startX, float startY, float angle) {
+        float maxDist = getWeaponScopeDistance(ThriveWeaponPack.WEAPON_RAILGUN);
+        float cos = (float) Math.cos(angle), sin = (float) Math.sin(angle);
+        float endX = startX + cos * maxDist, endY = startY + sin * maxDist;
+
+        laserBeams.add(new LaserBeam(startX, startY, endX, endY, Color.parseColor("#38BDF8")));
+        shockwaves.add(new Shockwave(startX, startY, 34f * dp, Color.parseColor("#38BDF8")));
+
+        // Punches straight through obstacles with exit sparks
+        for (Obstacle ob : obstacles) {
+            float ox = ob.x - startX, oy = ob.y - startY, proj = ox * cos + oy * sin;
+            if (proj > 0 && proj < maxDist && Math.abs(-ox * sin + oy * cos) < ob.radius * 0.85f) {
+                createExplosion(startX + cos * proj, startY + sin * proj, Color.parseColor("#7DD3FC"), 6);
+            }
+        }
+
+        // Hits every enemy along the beam line
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            float ex = e.x - startX, ey = e.y - startY, proj = ex * cos + ey * sin;
+            if (proj > 0 && proj <= maxDist + e.radius && Math.abs(-ex * sin + ey * cos) <= e.radius + 10f * dp) {
+                if (e.type == ENEMY_KNIFE_RUSHER && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
+                    e.slashPhase = 1.0f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); continue;
+                }
+                e.hp -= 170f;
+                shockwaves.add(new Shockwave(e.x, e.y, 44f * dp, Color.parseColor("#38BDF8")));
+                createExplosion(e.x, e.y, Color.parseColor("#38BDF8"), 10);
+                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "RAIL -170!", Color.parseColor("#38BDF8")));
+                if (e.hp <= 0) handleEnemyDefeated(i, e);
+            }
+        }
+    }
+
+    private void triggerClusterExplosion(float gx, float gy) {
+        float blastRadius = 105f * dp;
+        shockwaves.add(new Shockwave(gx, gy, blastRadius, Color.parseColor("#84CC16")));
+        createExplosion(gx, gy, Color.parseColor("#F97316"), 18);
+        createExplosion(gx, gy, Color.parseColor("#FACC15"), 12);
+        screenShake = Math.max(screenShake, 11f * dp);
+        triggerVibration(55);
+        playSynthesizedWeaponSound(99, 0);
+
+        // 6 radial shrapnel fragments (queued safely until bullet loop finishes)
+        for (int s = 0; s < 6; s++) {
+            float a = (float) (s * (Math.PI * 2 / 6.0) + Math.random() * 0.25);
+            float spd = 12.5f * dp;
+            pendingBullets.add(new Bullet(gx, gy, (float) Math.cos(a) * spd, (float) Math.sin(a) * spd, 4.2f * dp, 28f, true, WEAPON_SHOTGUN, 18, ""));
+        }
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            float dist = (float) Math.hypot(e.x - gx, e.y - gy);
+            if (dist <= blastRadius + e.radius) {
+                if (e.type == ENEMY_KNIFE_RUSHER && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
+                    e.slashPhase = 1.0f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); continue;
+                }
+                int dmg = Math.round(110f * (1f - (dist / (blastRadius + e.radius)) * 0.4f));
+                e.hp -= dmg;
+                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "FRAG -" + dmg, Color.parseColor("#FACC15")));
+                if (e.hp <= 0) handleEnemyDefeated(i, e);
+            }
+        }
+    }
+
     private void firePlayerWeapon() {
         if (currentWeapon == WEAPON_KNIFE) { performPlayerKnifeSlash(); return; }
-        if (currentWeapon >= 0 && currentWeapon <= 7) weaponShotsUsed[currentWeapon + 1] += (currentWeapon == WEAPON_SHOTGUN) ? 6 : 1;
+        if (currentWeapon == ThriveRealWeaponPack.WEAPON_KATANA) { performKatanaDashSlash(); return; }
+        int statIdx = ThriveWeaponPack.getStatsIndex(currentWeapon);
+        if (statIdx >= 0 && statIdx < weaponShotsUsed.length) {
+            weaponShotsUsed[statIdx] += (currentWeapon == WEAPON_SHOTGUN) ? 6
+                    : (currentWeapon == ThriveRealWeaponPack.WEAPON_AA12 ? 5
+                    : (currentWeapon == ThriveRealWeaponPack.WEAPON_M4A1 ? 3
+                    : (currentWeapon == ThriveWeaponPack.WEAPON_DUAL_SMG || currentWeapon == ThriveRealWeaponPack.WEAPON_VECTOR ? 2 : 1)));
+        }
 
         if (currentWeapon == WEAPON_SNIPER) {
             autoAimSniperTarget = findAutoAimSniperTarget();
@@ -921,7 +1097,169 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         } else if (currentWeapon == WEAPON_ELECTRIC) {
             fireElectricChain(bx, by, playerAngle);
             playerRecoilOffset = 4.0f * dp; screenShake = Math.max(screenShake, 4.5f * dp);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_MINIGUN) {
+            float altOffset = (Math.random() < 0.5 ? -3.5f : 3.5f) * dp;
+            float mbx = bx - sin * altOffset, mby = by + cos * altOffset;
+            float spreadAngle = playerAngle + (float) ((Math.random() - 0.5) * 0.20f), bSpeed = 19.5f * dp;
+            bullets.add(new Bullet(mbx, mby, (float) Math.cos(spreadAngle) * bSpeed, (float) Math.sin(spreadAngle) * bSpeed, 4.4f * dp, 24f, true, ThriveWeaponPack.WEAPON_MINIGUN, 60, ""));
+            spawnMuzzleFlash(mbx, mby, spreadAngle, Color.parseColor("#F59E0B"), 4);
+            ejectBrassShell(breechX, breechY, playerAngle, Color.parseColor("#F59E0B"));
+            playerRecoilOffset = 3.6f * dp;
+            if (isSpaceMode) { playerVX -= cos * 0.7f * dp; playerVY -= sin * 0.7f * dp; }
+            screenShake = Math.max(screenShake, 3.4f * dp);
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_MINIGUN, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) {
+            float bSpeed = 12.2f * dp;
+            Bullet g = new Bullet(bx, by, cos * bSpeed, sin * bSpeed, 7.5f * dp, 110f, true, ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER, 68, "");
+            g.bouncesLeft = 2;
+            bullets.add(g);
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#84CC16"), 8);
+            playerRecoilOffset = 6.5f * dp; screenShake = Math.max(screenShake, 5.5f * dp);
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_CROSSBOW) {
+            float bSpeed = 24.0f * dp;
+            Bullet bolt = new Bullet(bx, by, cos * bSpeed, sin * bSpeed, 5.4f * dp, 115f, true, ThriveWeaponPack.WEAPON_CROSSBOW, 58, "");
+            bolt.piercedEnemies = new ArrayList<>();
+            bullets.add(bolt);
+            playerRecoilOffset = 3.5f * dp;
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_CROSSBOW, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_RAILGUN) {
+            fireRailgunBeam(bx, by, playerAngle);
+            playerX -= cos * 5.5f * dp; playerY -= sin * 5.5f * dp;
+            if (isSpaceMode) { playerVX -= cos * 3.0f * dp; playerVY -= sin * 3.0f * dp; }
+            resolveEntityObstacleCollisions(true, null);
+            playerRecoilOffset = 9.5f * dp; screenShake = Math.max(screenShake, 10.5f * dp);
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_RAILGUN, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_CRYO_CANNON) {
+            float fAngle = playerAngle + (float) ((Math.random() - 0.5) * 0.16f), bSpeed = 11.8f * dp;
+            bullets.add(new Bullet(bx, by, (float) Math.cos(fAngle) * bSpeed, (float) Math.sin(fAngle) * bSpeed, 7.0f * dp, 26f, true, ThriveWeaponPack.WEAPON_CRYO_CANNON, 44, ""));
+            spawnMuzzleFlash(bx, by, fAngle, Color.parseColor("#67E8F9"), 5);
+            playerRecoilOffset = 2.5f * dp;
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_CRYO_CANNON, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_PLASMA_RIFLE) {
+            float bSpeed = 10.8f * dp;
+            bullets.add(new Bullet(bx, by, cos * bSpeed, sin * bSpeed, 6.8f * dp, 62f, true, ThriveWeaponPack.WEAPON_PLASMA_RIFLE, 88, ""));
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#E879F9"), 6);
+            playerRecoilOffset = 4.0f * dp; screenShake = Math.max(screenShake, 3.0f * dp);
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_PLASMA_RIFLE, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_ACID_SPRAYER) {
+            for (int i = 0; i < 2; i++) {
+                float aAngle = playerAngle + (float) ((Math.random() - 0.5) * 0.30f), aSpeed = (7.8f + (float) Math.random() * 2.5f) * dp;
+                bullets.add(new Bullet(bx, by, (float) Math.cos(aAngle) * aSpeed, (float) Math.sin(aAngle) * aSpeed, 6.5f * dp, 16f, true, ThriveWeaponPack.WEAPON_ACID_SPRAYER, 34, ""));
+            }
+            playerRecoilOffset = 1.8f * dp;
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_ACID_SPRAYER, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_SAWBLADE) {
+            float bSpeed = 15.5f * dp;
+            Bullet saw = new Bullet(bx, by, cos * bSpeed, sin * bSpeed, 9.2f * dp, 85f, true, ThriveWeaponPack.WEAPON_SAWBLADE, 115, "");
+            saw.bouncesLeft = 4;
+            saw.piercedEnemies = new ArrayList<>();
+            bullets.add(saw);
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#F43F5E"), 6);
+            playerRecoilOffset = 5.0f * dp; screenShake = Math.max(screenShake, 4.0f * dp);
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_SAWBLADE, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
+            float bSpeed = 5.4f * dp;
+            bullets.add(new Bullet(bx, by, cos * bSpeed, sin * bSpeed, 9.5f * dp, 85f, true, ThriveWeaponPack.WEAPON_GRAVITY_GUN, 105, ""));
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#A855F7"), 9);
+            playerRecoilOffset = 6.8f * dp; screenShake = Math.max(screenShake, 6.0f * dp);
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_GRAVITY_GUN, 0);
+        } else if (currentWeapon == ThriveWeaponPack.WEAPON_DUAL_SMG) {
+            float bSpeed = 17.5f * dp;
+            float off = playerRadius * 0.62f;
+            for (int side = -1; side <= 1; side += 2) {
+                float sx = playerX + cos * (playerRadius * 1.85f) - sin * (off * side);
+                float sy = playerY + sin * (playerRadius * 1.85f) + cos * (off * side);
+                float spAngle = playerAngle + (float) ((Math.random() - 0.5) * 0.14f);
+                bullets.add(new Bullet(sx, sy, (float) Math.cos(spAngle) * bSpeed, (float) Math.sin(spAngle) * bSpeed, 3.8f * dp, 17f, true, ThriveWeaponPack.WEAPON_DUAL_SMG, 52, ""));
+                spawnMuzzleFlash(sx, sy, spAngle, Color.parseColor("#FDE047"), 3);
+            }
+            ejectBrassShell(breechX, breechY, playerAngle, Color.parseColor("#FACC15"));
+            playerRecoilOffset = 2.6f * dp; screenShake = Math.max(screenShake, 2.0f * dp);
+            playSynthesizedWeaponSound(ThriveWeaponPack.WEAPON_DUAL_SMG, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_AK47) {
+            float spread = playerAngle + (float) ((Math.random() - 0.5) * 0.08f), bSpeed = 19.5f * dp;
+            bullets.add(new Bullet(bx, by, (float) Math.cos(spread) * bSpeed, (float) Math.sin(spread) * bSpeed, 4.8f * dp, 36f, true, ThriveRealWeaponPack.WEAPON_AK47, 72, ""));
+            spawnMuzzleFlash(bx, by, spread, Color.parseColor("#F59E0B"), 6);
+            ejectBrassShell(breechX, breechY, playerAngle, Color.parseColor("#D97706"));
+            playerRecoilOffset = 5.0f * dp; screenShake = Math.max(screenShake, 3.6f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_AK47, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_M4A1) {
+            float bSpeed = 20.5f * dp;
+            for (int k = 0; k < 3; k++) {
+                float sp = playerAngle + (float) ((Math.random() - 0.5) * 0.04f);
+                float offBack = k * 14f * dp;
+                bullets.add(new Bullet(bx - cos * offBack, by - sin * offBack, (float) Math.cos(sp) * bSpeed, (float) Math.sin(sp) * bSpeed, 4.2f * dp, 23f, true, ThriveRealWeaponPack.WEAPON_M4A1, 70, ""));
+            }
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#38BDF8"), 7);
+            ejectBrassShell(breechX, breechY, playerAngle, Color.parseColor("#FACC15"));
+            playerRecoilOffset = 4.2f * dp; screenShake = Math.max(screenShake, 3.0f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_M4A1, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_P90) {
+            float spread = playerAngle + (float) ((Math.random() - 0.5) * 0.12f), bSpeed = 21.5f * dp;
+            Bullet p90b = new Bullet(bx, by, (float) Math.cos(spread) * bSpeed, (float) Math.sin(spread) * bSpeed, 3.8f * dp, 18f, true, ThriveRealWeaponPack.WEAPON_P90, 56, "");
+            p90b.piercedEnemies = new ArrayList<>();
+            bullets.add(p90b);
+            spawnMuzzleFlash(bx, by, spread, Color.parseColor("#60A5FA"), 3);
+            playerRecoilOffset = 2.0f * dp; screenShake = Math.max(screenShake, 1.5f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_P90, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_BARRETT) {
+            float bSpeed = 34.0f * dp;
+            Bullet b50 = new Bullet(bx, by, cos * bSpeed, sin * bSpeed, 7.0f * dp, 195f, true, ThriveRealWeaponPack.WEAPON_BARRETT, 72, "");
+            b50.piercedEnemies = new ArrayList<>();
+            bullets.add(b50);
+            laserBeams.add(new LaserBeam(bx, by, bx + cos * 760f * dp, by + sin * 760f * dp, Color.parseColor("#66EF4444")));
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#FDE047"), 16);
+            ejectBrassShell(breechX, breechY, playerAngle, Color.parseColor("#F59E0B"));
+            playerX -= cos * 8.0f * dp; playerY -= sin * 8.0f * dp;
+            if (isSpaceMode) { playerVX -= cos * 4.0f * dp; playerVY -= sin * 4.0f * dp; }
+            resolveEntityObstacleCollisions(true, null);
+            playerRecoilOffset = 11.5f * dp; screenShake = Math.max(screenShake, 13.5f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_BARRETT, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_AA12) {
+            for (int i = 0; i < 5; i++) {
+                float pAngle = playerAngle - 0.24f + (0.48f * i / 4f) + (float) ((Math.random() - 0.5) * 0.05f);
+                float bSpeed = (14.5f + (float) Math.random() * 2.2f) * dp;
+                bullets.add(new Bullet(bx, by, (float) Math.cos(pAngle) * bSpeed, (float) Math.sin(pAngle) * bSpeed, 4.6f * dp, 18f, true, ThriveRealWeaponPack.WEAPON_AA12, 24, ""));
+            }
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#F97316"), 10);
+            ejectBrassShell(breechX, breechY, playerAngle, Color.parseColor("#EA580C"));
+            playerRecoilOffset = 6.2f * dp; screenShake = Math.max(screenShake, 5.2f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_AA12, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_TOMMY) {
+            float spread = playerAngle + (float) ((Math.random() - 0.5) * 0.22f), bSpeed = 17.5f * dp;
+            bullets.add(new Bullet(bx, by, (float) Math.cos(spread) * bSpeed, (float) Math.sin(spread) * bSpeed, 4.5f * dp, 21f, true, ThriveRealWeaponPack.WEAPON_TOMMY, 62, ""));
+            spawnMuzzleFlash(bx, by, spread, Color.parseColor("#FBBF24"), 4);
+            ejectBrassShell(breechX, breechY, playerAngle, Color.parseColor("#FACC15"));
+            playerRecoilOffset = 3.0f * dp; screenShake = Math.max(screenShake, 2.4f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_TOMMY, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_REVOLVER) {
+            revolverShotCounter++;
+            boolean isCrit = (revolverShotCounter % 3 == 0);
+            float bSpeed = 23.0f * dp;
+            bullets.add(new Bullet(bx, by, cos * bSpeed, sin * bSpeed, isCrit ? 6.6f * dp : 5.2f * dp, isCrit ? 145f : 58f, true, ThriveRealWeaponPack.WEAPON_REVOLVER, 68, isCrit ? "CRIT" : ""));
+            spawnMuzzleFlash(bx, by, playerAngle, isCrit ? Color.parseColor("#FEF08A") : Color.parseColor("#F59E0B"), isCrit ? 12 : 6);
+            playerRecoilOffset = isCrit ? 7.5f * dp : 5.0f * dp; screenShake = Math.max(screenShake, isCrit ? 6.5f * dp : 3.5f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_REVOLVER, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_VECTOR) {
+            float bSpeed = 20.0f * dp;
+            for (int k = 0; k < 2; k++) {
+                float offBack = k * 10f * dp;
+                bullets.add(new Bullet(bx - cos * offBack, by - sin * offBack, cos * bSpeed, sin * bSpeed, 3.8f * dp, 16f, true, ThriveRealWeaponPack.WEAPON_VECTOR, 58, ""));
+            }
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#2DD4BF"), 3);
+            playerRecoilOffset = 0.6f * dp; // Signature zero-recoil Super V system
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_VECTOR, 0);
+        } else if (currentWeapon == ThriveRealWeaponPack.WEAPON_JAVELIN) {
+            float bSpeed = 6.8f * dp;
+            bullets.add(new Bullet(bx, by, cos * bSpeed, sin * bSpeed, 9.0f * dp, 175f, true, ThriveRealWeaponPack.WEAPON_JAVELIN, 125, ""));
+            spawnMuzzleFlash(bx, by, playerAngle, Color.parseColor("#22C55E"), 11);
+            spawnMuzzleFlash(playerX - cos * playerRadius * 1.4f - sin * gunOffsetRight,
+                    playerY - sin * playerRadius * 1.4f + cos * gunOffsetRight, playerAngle + (float) Math.PI, Color.parseColor("#CBD5E1"), 9);
+            playerRecoilOffset = 8.5f * dp; screenShake = Math.max(screenShake, 8.0f * dp);
+            playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_JAVELIN, 0);
         }
+
 
         if (currentAmmo > 0) {
             currentAmmo--; lastFirearmAmmo = currentAmmo;
@@ -1055,9 +1393,9 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             speakKillStreakAnnouncement(spokenPhrase, killStreak);
         }
         double roll = Math.random();
-        if (roll < 0.36) {
+        if (roll < 0.42) {
             float[] safeDrop = pushOutOfObstacles(e.x, e.y, 20f * dp);
-            int dropKind = (e.type >= 2 && e.type <= 8) ? e.type : (2 + (int) (Math.random() * 7));
+            int dropKind = (Math.random() < 0.55) ? (19 + (int) (Math.random() * 10)) : (2 + (int) (Math.random() * 27));
             pickups.add(new Pickup(safeDrop[0], safeDrop[1], dropKind));
         } else if (roll < 0.58) {
             float[] safeDrop = pushOutOfObstacles(e.x, e.y, 16f * dp);
@@ -1104,6 +1442,8 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             createExplosion(playerX, playerY, Color.parseColor("#EF4444"), 18);
             lastDeathSnapshot = captureDeathSnapshot();
             gameOver = true; playing = false; aimPointerId = -1; movePointerId = -1; isShooting = false;
+            removeCallbacks(weaponPickerLongPressRunnable);
+            weaponPickerOpen = false; weaponPillPointerId = -1; weaponPillLongPressed = false;
             triggerVibration(600);
             if (listener != null) listener.onGameOver(score, killsThisGame, weaponShotsUsed, lastDeathSnapshot, lastDeathCause);
         }
@@ -1191,7 +1531,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 lastCrateSpawnTime = now;
                 float angle = (float) (Math.random() * Math.PI * 2), dist = (150f + (float) Math.random() * (worldRadius / dp - 280f)) * dp;
                 float[] safeDrop = pushOutOfObstacles((float) Math.cos(angle) * dist, (float) Math.sin(angle) * dist, 24f * dp);
-                pickups.add(new Pickup(safeDrop[0], safeDrop[1], 2 + (int) (Math.random() * 7)));
+                pickups.add(new Pickup(safeDrop[0], safeDrop[1], 2 + (int) (Math.random() * 27)));
             }
 
             long baseSpawnMs = (currentDifficulty == 0) ? 2900L : (currentDifficulty == 1 ? 1850L : 1180L);
@@ -1201,13 +1541,93 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 lastEnemySpawnTime = now; spawnEnemy();
             }
 
+            // Status effects pass (Cryo Freeze timer & Bio-Acid Poison DoT)
+            for (int i = enemies.size() - 1; i >= 0; i--) {
+                Enemy e = enemies.get(i);
+                if (e.freezeTicks > 0) e.freezeTicks--;
+                if (e.poisonTicks > 0) {
+                    e.poisonTicks--;
+                    e.hp -= e.poisonDmgPerTick;
+                    if (e.poisonTicks % 14 == 0) {
+                        particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
+                                e.y + (float) ((Math.random() - 0.5) * e.radius),
+                                0f, -1.2f * dp, 3.2f * dp, Color.parseColor("#84CC16"), 14));
+                        if (e.hp > 0 && e.burnTicks > 0) {
+                            e.burnTicks--;
+                            e.hp -= 0.45f;
+                            if (e.burnTicks % 10 == 0) {
+                                particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
+                                        e.y + (float) ((Math.random() - 0.5) * e.radius),
+                                        0f, -1.6f * dp, 3.6f * dp, Color.parseColor("#F97316"), 12));
+                            }
+                            if (e.hp <= 0) handleEnemyDefeated(i, e);
+                        }
+                    }
+                    if (e.hp <= 0) handleEnemyDefeated(i, e);
+                }
+            }
+
             Iterator<Bullet> bIt = bullets.iterator();
             while (bIt.hasNext()) {
                 Bullet b = bIt.next();
                 b.x += b.dx; b.y += b.dy; b.life--;
 
                 if (b.weaponType == WEAPON_FLAMETHROWER) { b.radius += 0.65f * dp; b.dx *= 0.94f; b.dy *= 0.94f; }
-                else if (b.weaponType == WEAPON_BOMB) {
+                else if (b.weaponType == ThriveWeaponPack.WEAPON_ACID_SPRAYER) { b.radius += 0.38f * dp; b.dx *= 0.95f; b.dy *= 0.95f; }
+                else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) { b.dx *= 0.975f; b.dy *= 0.975f; }
+                else if (b.weaponType == ThriveWeaponPack.WEAPON_PLASMA_RIFLE && b.fromPlayer) {
+                    // Homing plasma curve toward nearest enemy
+                    Enemy target = null; float bestD = 340f * dp;
+                    for (Enemy e : enemies) {
+                        float d = (float) Math.hypot(e.x - b.x, e.y - b.y);
+                        if (d < bestD) { bestD = d; target = e; }
+                    }
+                    if (target != null && bestD > 1f) {
+                        float spd = (float) Math.hypot(b.dx, b.dy);
+                        float tx = ((target.x - b.x) / bestD) * spd, ty = ((target.y - b.y) / bestD) * spd;
+                        b.dx = b.dx * 0.88f + tx * 0.12f;
+                        b.dy = b.dy * 0.88f + ty * 0.12f;
+                    }
+                } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN && b.fromPlayer) {
+                    // Lock-on missile hunts highest-HP enemy and accelerates
+                    Enemy target = null; float bestScore = -1f;
+                    for (Enemy e : enemies) {
+                        float d = (float) Math.hypot(e.x - b.x, e.y - b.y);
+                        float priority = e.hp * 2.5f - d * 0.15f;
+                        if (d < 780f * dp && priority > bestScore) { bestScore = priority; target = e; }
+                    }
+                    float curSpd = Math.min(16.5f * dp, (float) Math.hypot(b.dx, b.dy) * 1.04f);
+                    if (target != null) {
+                        float d = Math.max(1f, (float) Math.hypot(target.x - b.x, target.y - b.y));
+                        float tx = ((target.x - b.x) / d) * curSpd, ty = ((target.y - b.y) / d) * curSpd;
+                        b.dx = b.dx * 0.84f + tx * 0.16f;
+                        b.dy = b.dy * 0.84f + ty * 0.16f;
+                    } else if (curSpd > 0.1f) {
+                        float ang = (float) Math.atan2(b.dy, b.dx);
+                        b.dx = (float) Math.cos(ang) * curSpd; b.dy = (float) Math.sin(ang) * curSpd;
+                    }
+                    particles.add(new Particle(b.x - b.dx * 0.4f, b.y - b.dy * 0.4f,
+                            (float) ((Math.random() - 0.5) * 1.5f * dp), (float) ((Math.random() - 0.5) * 1.5f * dp), 4.8f * dp, Color.parseColor("#CBD5E1"), 16));
+                } else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN && b.fromPlayer) {
+                    // Black hole vortex pulls & crushes nearby enemies
+                    float pullRange = 190f * dp;
+                    for (int i = enemies.size() - 1; i >= 0; i--) {
+                        Enemy e = enemies.get(i);
+                        float dx = b.x - e.x, dy = b.y - e.y, d = (float) Math.hypot(dx, dy);
+                        if (d > 4f && d < pullRange) {
+                            float pull = (1f - d / pullRange) * 5.2f * dp;
+                            e.x += (dx / d) * pull; e.y += (dy / d) * pull;
+                            resolveEntityObstacleCollisions(false, e);
+                            e.hp -= 1.35f;
+                            if (e.hp <= 0) handleEnemyDefeated(i, e);
+                        }
+                    }
+                    if (b.life % 3 == 0) {
+                        float a = (float) (Math.random() * Math.PI * 2);
+                        particles.add(new Particle(b.x + (float) Math.cos(a) * 32f * dp, b.y + (float) Math.sin(a) * 32f * dp,
+                                -(float) Math.cos(a) * 2.8f * dp, -(float) Math.sin(a) * 2.8f * dp, 3.2f * dp, Color.parseColor("#C084FC"), 11));
+                    }
+                } else if (b.weaponType == WEAPON_BOMB) {
                     b.dx *= 0.985f; b.dy *= 0.985f;
                     if (b.life % 3 == 0) particles.add(new Particle(b.x, b.y, (float) ((Math.random() - 0.5) * 2.4f * dp), (float) ((Math.random() - 0.5) * 2.4f * dp), 3.6f * dp, Color.parseColor("#FDE047"), 10));
                 } else if (b.weaponType == WEAPON_ROCKET) {
@@ -1215,46 +1635,197 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                             (float) ((Math.random() - 0.5) * 1.2f * dp), (float) ((Math.random() - 0.5) * 1.2f * dp), 4.2f * dp, Color.parseColor("#FB923C"), 12));
                 }
 
+                // Obstacle collision (with bounce/ricochet for Grenade Launcher & Sawblade)
                 boolean hitObstacle = false;
                 for (Obstacle ob : obstacles) {
-                    if (Math.hypot(b.x - ob.x, b.y - ob.y) < ob.radius * 0.80f + b.radius) {
+                    float solidR = ob.radius * 0.80f + b.radius;
+                    float odx = b.x - ob.x, ody = b.y - ob.y, odist = (float) Math.hypot(odx, ody);
+                    if (odist < solidR) {
+                        if ((b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER || b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE) && b.bouncesLeft > 0) {
+                            b.bouncesLeft--;
+                            float nx = (odist > 0.01f) ? (odx / odist) : 1f, ny = (odist > 0.01f) ? (ody / odist) : 0f;
+                            float dot = b.dx * nx + b.dy * ny;
+                            if (dot < 0f) {
+                                float damp = (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) ? 0.72f : 0.98f;
+                                b.dx = (b.dx - 2f * dot * nx) * damp;
+                                b.dy = (b.dy - 2f * dot * ny) * damp;
+                            }
+                            b.x = ob.x + nx * (solidR + 2f * dp);
+                            b.y = ob.y + ny * (solidR + 2f * dp);
+                            if (b.piercedEnemies != null) b.piercedEnemies.clear();
+                            createExplosion(b.x, b.y, Color.parseColor("#FACC15"), 5);
+                            break;
+                        }
                         hitObstacle = true;
                         if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, b.fromPlayer, b.sourceCause);
-                        else createExplosion(b.x, b.y, isSpaceMode ? Color.parseColor("#94A3B8") : Color.parseColor("#28C76F"), 3);
+                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) triggerClusterExplosion(b.x, b.y);
+                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
+                            shockwaves.add(new Shockwave(b.x, b.y, 115f * dp, Color.parseColor("#A855F7")));
+                            createExplosion(b.x, b.y, Color.parseColor("#C084FC"), 18);
+                            for (int i = enemies.size() - 1; i >= 0; i--) {
+                                Enemy e = enemies.get(i);
+                                if (Math.hypot(e.x - b.x, e.y - b.y) <= 115f * dp + e.radius) {
+                                    e.hp -= 85f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "CRUSH -85", Color.parseColor("#C084FC")));
+                                    if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                }
+                            }
+                        } else createExplosion(b.x, b.y, isSpaceMode ? Color.parseColor("#94A3B8") : Color.parseColor("#28C76F"), 3);
                         break;
+                    }
+                    if (b.weaponType == ThriveRealWeaponPack.WEAPON_BARRETT) {
+                        createExplosion(b.x, b.y, Color.parseColor("#FDE047"), 3);
+                        continue; // .50 BMG punches straight through walls!
                     }
                 }
                 if (hitObstacle) { bIt.remove(); if (gameOver) return; continue; }
-                if (b.life <= 0 || Math.hypot(b.x, b.y) > worldRadius + 100f * dp) {
+
+                // Sawblade ricochets off arena border
+                float distCenter = (float) Math.hypot(b.x, b.y);
+                if (b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE && distCenter > worldRadius - b.radius && b.bouncesLeft > 0) {
+                    b.bouncesLeft--;
+                    float nx = -b.x / distCenter, ny = -b.y / distCenter;
+                    float dot = b.dx * nx + b.dy * ny;
+                    if (dot < 0f) { b.dx -= 2f * dot * nx; b.dy -= 2f * dot * ny; }
+                    if (b.piercedEnemies != null) b.piercedEnemies.clear();
+                    createExplosion(b.x, b.y, Color.parseColor("#F43F5E"), 6);
+                }
+
+                if (b.life <= 0 || distCenter > worldRadius + 100f * dp) {
                     if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, b.fromPlayer, b.sourceCause);
+                    else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) triggerClusterExplosion(b.x, b.y);
+                    else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
+                        shockwaves.add(new Shockwave(b.x, b.y, 115f * dp, Color.parseColor("#A855F7")));
+                        createExplosion(b.x, b.y, Color.parseColor("#C084FC"), 18);
+                        for (int i = enemies.size() - 1; i >= 0; i--) {
+                            Enemy e = enemies.get(i);
+                            if (Math.hypot(e.x - b.x, e.y - b.y) <= 115f * dp + e.radius) {
+                                e.hp -= 85f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "IMPLODE -85", Color.parseColor("#C084FC")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                            }
+                        }
+                    }
+                    else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) triggerJavelinBlast(b.x, b.y);
                     bIt.remove(); if (gameOver) return; continue;
                 }
 
                 if (b.fromPlayer) {
+                    if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) continue; // Vortex pulls continuously until collapse
+                    boolean removeBullet = false;
                     for (int i = enemies.size() - 1; i >= 0; i--) {
                         Enemy e = enemies.get(i);
                         if (Math.hypot(b.x - e.x, b.y - e.y) < e.radius + b.radius) {
-                            if (e.type == ENEMY_KNIFE_RUSHER && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
+                            if (b.piercedEnemies != null && b.piercedEnemies.contains(e)) continue;
+
+                            // Assassin close-range shield (Ripper Sawblade bypasses it!)
+                            if (e.type == ENEMY_KNIFE_RUSHER && b.weaponType != ThriveWeaponPack.WEAPON_SAWBLADE
+                                    && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
                                 e.slashPhase = 1.0f; createExplosion(b.x, b.y, Color.parseColor("#FDE047"), 5);
                                 if (now - e.lastBlockTextTime > 650) { e.lastBlockTextTime = now; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); }
-                                playBeep(ToneGenerator.TONE_PROP_NACK, 20); bIt.remove(); break;
+                                playBeep(ToneGenerator.TONE_PROP_NACK, 20); removeBullet = true; break;
                             }
-                            if (b.weaponType == WEAPON_ROCKET) { triggerRocketExplosion(b.x, b.y, true, ""); bIt.remove(); break; }
-                            else {
+
+                            if (b.weaponType == WEAPON_ROCKET) {
+                                triggerRocketExplosion(b.x, b.y, true, ""); removeBullet = true; break;
+                            } else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) {
+                                triggerClusterExplosion(b.x, b.y); removeBullet = true; break;
+                            } else if (b.weaponType == ThriveWeaponPack.WEAPON_CROSSBOW || b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE) {
+                                if (b.piercedEnemies != null) b.piercedEnemies.add(e);
+                                e.hp -= b.damage;
+                                boolean isSaw = (b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE);
+                                createExplosion(b.x, b.y, isSaw ? Color.parseColor("#F43F5E") : Color.parseColor("#38BDF8"), 7);
+                                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, (isSaw ? "SLICE -" : "PIERCE -") + (int) b.damage, isSaw ? Color.parseColor("#F43F5E") : Color.parseColor("#7DD3FC")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                // Pierces right through — do NOT set removeBullet!
+                            } else if (b.weaponType == ThriveWeaponPack.WEAPON_CRYO_CANNON) {
+                                boolean wasFrozen = (e.freezeTicks > 0);
+                                float dmg = wasFrozen ? (b.damage * 2f) : b.damage;
+                                e.freezeTicks = 150;
+                                e.hp -= dmg;
+                                createExplosion(b.x, b.y, Color.parseColor("#67E8F9"), wasFrozen ? 10 : 6);
+                                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, wasFrozen ? "SHATTER -" + (int) dmg : "FROZEN!", Color.parseColor("#67E8F9")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                removeBullet = true; break;
+                            } else if (b.weaponType == ThriveWeaponPack.WEAPON_ACID_SPRAYER) {
+                                e.hp -= b.damage;
+                                e.poisonTicks = Math.min(240, e.poisonTicks + 140);
+                                e.poisonDmgPerTick = 0.40f;
+                                createExplosion(b.x, b.y, Color.parseColor("#84CC16"), 5);
+                                if (Math.random() < 0.35) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "ACID MELT!", Color.parseColor("#A3E635")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                removeBullet = true; break;
+                            } else if (b.weaponType == ThriveWeaponPack.WEAPON_PLASMA_RIFLE) {
+                                e.hp -= b.damage;
+                                shockwaves.add(new Shockwave(b.x, b.y, 65f * dp, Color.parseColor("#E879F9")));
+                                createExplosion(b.x, b.y, Color.parseColor("#E879F9"), 9);
+                                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "PLASMA -" + (int) b.damage, Color.parseColor("#E879F9")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                // Splash damage to nearby foes
+                                for (int k = enemies.size() - 1; k >= 0; k--) {
+                                    Enemy near = enemies.get(k);
+                                    if (near != e && Math.hypot(near.x - b.x, near.y - b.y) <= 65f * dp + near.radius) {
+                                        near.hp -= 28f;
+                                        if (near.hp <= 0) handleEnemyDefeated(k, near);
+                                    }
+                                }
+                                removeBullet = true; break;
+                            } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) {
+                                triggerJavelinBlast(b.x, b.y); removeBullet = true; break;
+                            } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_BARRETT) {
+                                if (b.piercedEnemies != null) b.piercedEnemies.add(e);
+                                e.hp -= b.damage;
+                                shockwaves.add(new Shockwave(e.x, e.y, 48f * dp, Color.parseColor("#EF4444")));
+                                createExplosion(e.x, e.y, Color.parseColor("#FDE047"), 10);
+                                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, ".50 CAL -195!", Color.parseColor("#EF4444")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                            } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_P90) {
+                                if (b.piercedEnemies != null) b.piercedEnemies.add(e);
+                                e.hp -= b.damage;
+                                createExplosion(b.x, b.y, Color.parseColor("#60A5FA"), 4);
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (b.piercedEnemies == null || b.piercedEnemies.size() >= 2) { removeBullet = true; break; }
+                            } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_AA12) {
+                                e.hp -= b.damage;
+                                e.burnTicks = Math.min(200, e.burnTicks + 110);
+                                createExplosion(b.x, b.y, Color.parseColor("#F97316"), 5);
+                                if (Math.random() < 0.28) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "IGNITED!", Color.parseColor("#FB923C")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                removeBullet = true; break;
+                            } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_AK47 || b.weaponType == ThriveRealWeaponPack.WEAPON_TOMMY) {
+                                e.hp -= b.damage;
+                                float bSpd = Math.max(1f, (float) Math.hypot(b.dx, b.dy));
+                                float kb = (b.weaponType == ThriveRealWeaponPack.WEAPON_AK47 ? 11f : 7.5f) * dp;
+                                e.x += (b.dx / bSpd) * kb; e.y += (b.dy / bSpd) * kb;
+                                resolveEntityObstacleCollisions(false, e);
+                                createExplosion(b.x, b.y, Color.parseColor("#F59E0B"), 5);
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                removeBullet = true; break;
+                            } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_REVOLVER && "CRIT".equals(b.sourceCause)) {
+                                e.hp -= b.damage;
+                                shockwaves.add(new Shockwave(e.x, e.y, 42f * dp, Color.parseColor("#FDE047")));
+                                createExplosion(e.x, e.y, Color.parseColor("#FEF08A"), 11);
+                                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "HEADSHOT -145!", Color.parseColor("#FDE047")));
+                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                removeBullet = true; break;
+                            } else {
                                 e.hp -= b.damage; createExplosion(b.x, b.y, b.weaponType == WEAPON_FLAMETHROWER ? Color.parseColor("#FB923C") : Color.parseColor("#EF4444"), 5);
                                 if (b.weaponType == WEAPON_SNIPER) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "SNIPED -220!", Color.parseColor("#EF4444")));
                                 else if (b.weaponType == WEAPON_FLAMETHROWER) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "BURN -" + (int) b.damage, Color.parseColor("#FB923C")));
                                 if (e.hp <= 0) handleEnemyDefeated(i, e);
-                                bIt.remove(); break;
+                                removeBullet = true; break;
                             }
                         }
                     }
+                    if (removeBullet) bIt.remove();
                 } else if (Math.hypot(b.x - playerX, b.y - playerY) < playerRadius + b.radius) {
                     if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, false, b.sourceCause);
                     else { createExplosion(b.x, b.y, Color.parseColor("#38BDF8"), 6); damagePlayer(b.damage, b.sourceCause); }
                     bIt.remove();
                     if (gameOver) return;
                 }
+            }
+            if (!pendingBullets.isEmpty()) {
+                bullets.addAll(pendingBullets);
+                pendingBullets.clear();
             }
 
             float fireDelayMult = getDifficultyEnemyFireDelayMult(), dmgMult = getDifficultyDamageMult();
@@ -1265,13 +1836,15 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 e.recoilOffset = (e.recoilOffset > 0.2f) ? (e.recoilOffset * 0.8f) : 0f;
                 float normX = (dist > 1f) ? (dx / dist) : 0f, normY = (dist > 1f) ? (dy / dist) : 0f;
                 float strafeX = -normY * e.strafeDir, strafeY = normX * e.strafeDir;
+                float effSpeed = (e.freezeTicks > 0) ? (e.speed * 0.25f) : e.speed;
+                float effFireDelay = (e.freezeTicks > 0) ? (fireDelayMult * 2.1f) : fireDelayMult;
 
                 if (e.type == ENEMY_KNIFE_RUSHER) {
-                    e.x += normX * e.speed; e.y += normY * e.speed; e.walkPhase += 0.42f;
+                    e.x += normX * effSpeed; e.y += normY * effSpeed; e.walkPhase += (e.freezeTicks > 0 ? 0.12f : 0.42f);
                     resolveEntityObstacleCollisions(false, e);
                     if (dist < playerRadius + e.radius + 14f * dp) {
                         e.slashPhase = 1.0f;
-                        if (now - e.lastShot > (long) (440 * fireDelayMult)) {
+                        if (now - e.lastShot > (long) (440 * effFireDelay)) {
                             e.lastShot = now; createExplosion(playerX, playerY, Color.parseColor("#EF4444"), 6);
                             damagePlayer(11f * dmgMult, "Killed by Assassin");
                             if (gameOver) return;
@@ -1281,9 +1854,9 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 } else {
                     float minRange = (e.type == ENEMY_SHOTGUNNER || e.type == ENEMY_PYRO) ? 145f * dp : (e.type == ENEMY_SNIPER ? 360f * dp : 230f * dp);
                     float maxRange = (e.type == ENEMY_SHOTGUNNER || e.type == ENEMY_PYRO) ? 215f * dp : (e.type == ENEMY_SNIPER ? 520f * dp : 365f * dp);
-                    if (dist > maxRange) { e.x += (normX * 0.85f + strafeX * 0.35f) * e.speed; e.y += (normY * 0.85f + strafeY * 0.35f) * e.speed; e.walkPhase += 0.26f; }
-                    else if (dist < minRange) { e.x += (-normX * 0.75f + strafeX * 0.5f) * e.speed; e.y += (-normY * 0.75f + strafeY * 0.5f) * e.speed; e.walkPhase += 0.24f; }
-                    else { e.x += strafeX * e.speed * 0.75f; e.y += strafeY * e.speed * 0.75f; e.walkPhase += 0.20f; if (Math.random() < 0.012f) e.strafeDir = -e.strafeDir; }
+                    if (dist > maxRange) { e.x += (normX * 0.85f + strafeX * 0.35f) * effSpeed; e.y += (normY * 0.85f + strafeY * 0.35f) * effSpeed; e.walkPhase += 0.26f; }
+                    else if (dist < minRange) { e.x += (-normX * 0.75f + strafeX * 0.5f) * effSpeed; e.y += (-normY * 0.75f + strafeY * 0.5f) * effSpeed; e.walkPhase += 0.24f; }
+                    else { e.x += strafeX * effSpeed * 0.75f; e.y += strafeY * effSpeed * 0.75f; e.walkPhase += 0.20f; if (Math.random() < 0.012f) e.strafeDir = -e.strafeDir; }
 
                     resolveEntityObstacleCollisions(false, e);
                     float eCenterDist = (float) Math.hypot(e.x, e.y);
@@ -1292,10 +1865,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                     if (dist < maxRange + 95f * dp) {
                         if (e.type == ENEMY_MACHINE_GUNNER) {
                             if (e.burstCount < 4 && now - e.lastShot > 150) { e.lastShot = now; e.burstCount++; fireEnemyWeapon(e, e.angle); }
-                            else if (e.burstCount >= 4 && now - e.lastShot > (long) (1750 * fireDelayMult)) e.burstCount = 0;
+                            else if (e.burstCount >= 4 && now - e.lastShot > (long) (1750 * effFireDelay)) e.burstCount = 0;
                         } else {
                             long baseDelay = (e.type == ENEMY_PYRO) ? 220L : (e.type == ENEMY_EAGLE_SCOUT ? 1450L : (e.type == ENEMY_LASER || e.type == ENEMY_ELECTRIC ? 1650L : (e.type == ENEMY_SHOTGUNNER ? 1950L : (e.type == ENEMY_BOMBER ? 2350L : 2700L))));
-                            if (now - e.lastShot > (long) (baseDelay * fireDelayMult)) {
+                            if (now - e.lastShot > (long) (baseDelay * effFireDelay)) {
                                 e.lastShot = now; fireEnemyWeapon(e, e.angle);
                                 if (gameOver) return;
                             }
@@ -1326,8 +1899,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                         playerShield = Math.min(maxShield, playerShield + 40f); createExplosion(pk.x, pk.y, Color.parseColor("#29B6F6"), 8);
                         floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+40 SHIELD", Color.parseColor("#38BDF8"))); playBeep(ToneGenerator.TONE_PROP_ACK, 40);
                     } else {
-                        int wMap = (pk.kind == 2) ? WEAPON_MACHINE_GUN : (pk.kind == 3 ? WEAPON_SHOTGUN : (pk.kind == 4 ? WEAPON_ROCKET
-                                                                                                           : (pk.kind == 5 ? WEAPON_FLAMETHROWER : (pk.kind == 6 ? WEAPON_SNIPER : (pk.kind == 7 ? WEAPON_LASER : WEAPON_ELECTRIC)))));
+                        int wMap = ThriveWeaponPack.mapPickupKindToWeapon(pk.kind);
                         equipWeapon(wMap); createExplosion(pk.x, pk.y, Color.parseColor("#FACC15"), 10);
                     }
                     pIt.remove();
@@ -1363,12 +1935,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
 
         if (isSunnyDay) drawSunnyMeadowGlades(canvas);
 
-        float viewW = screenW / camZoom, viewH = screenH / camZoom, gridStep = 110f * dp;
-        paint.setColor(gridColor); paint.setStrokeWidth(2f * dp);
-        float startX = (float) Math.floor((camX - viewW) / gridStep) * gridStep, endX = camX + viewW;
-        float startY = (float) Math.floor((camY - viewH) / gridStep) * gridStep, endY = camY + viewH;
-        for (float gx = startX; gx <= endX; gx += gridStep) canvas.drawLine(gx, startY, gx, endY, paint);
-        for (float gy = startY; gy <= endY; gy += gridStep) canvas.drawLine(startX, gy, endX, gy, paint);
+        float viewW = screenW / camZoom, viewH = screenH / camZoom;
 
         if (isSpaceMode) drawSpaceStarsOrFireflies(canvas, viewW, viewH);
         else drawGrassTufts(canvas, viewW, viewH);
@@ -1434,6 +2001,16 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             }
             int eWeapon = getEnemyWeaponType(e.type);
             drawHumanCharacter(canvas, e.x, e.y, e.radius, e.angle, false, e.type, eWeapon, e.walkPhase, e.recoilOffset, e.slashPhase, true);
+            if (e.freezeTicks > 0) {
+                paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#5522D3EE"));
+                canvas.drawCircle(e.x, e.y, e.radius * 1.18f, paint);
+                strokePaint.setColor(Color.parseColor("#CFFAFE")); strokePaint.setStrokeWidth(2.2f * dp);
+                canvas.drawCircle(e.x, e.y, e.radius * 1.18f, strokePaint);
+            }
+            if (e.poisonTicks > 0) {
+                strokePaint.setColor(Color.parseColor("#84CC16")); strokePaint.setStrokeWidth(2.2f * dp);
+                canvas.drawCircle(e.x, e.y, e.radius * 1.30f, strokePaint);
+            }
 
             float bw = e.radius * 2.1f, bh = 5f * dp, bx = e.x - bw / 2f, by = e.y - e.radius - 15f * dp;
             paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#66000000")); canvas.drawRect(bx, by, bx + bw, by + bh, paint);
@@ -1527,20 +2104,27 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private void drawWeaponScopeSight(Canvas canvas) {
         float scopeDist = getWeaponScopeDistance(currentWeapon);
         float cos = (float) Math.cos(playerAngle), sin = (float) Math.sin(playerAngle);
-        float forwardOffset = (currentWeapon == WEAPON_KNIFE) ? (playerRadius * 1.35f) : (playerRadius * 2.05f - playerRecoilOffset);
-        float rightHandOffset = (currentWeapon == WEAPON_KNIFE) ? (playerRadius * 0.58f) : (playerRadius * 0.36f);
+        boolean isMelee = (currentWeapon == WEAPON_KNIFE || currentWeapon == ThriveRealWeaponPack.WEAPON_KATANA);
+        float forwardOffset = isMelee ? (playerRadius * 1.35f) : (playerRadius * 2.05f - playerRecoilOffset);
+        float rightHandOffset = isMelee ? (playerRadius * 0.58f) : (playerRadius * 0.36f);
         float startX = playerX + cos * forwardOffset - sin * rightHandOffset;
         float startY = playerY + sin * forwardOffset + cos * rightHandOffset;
 
-        int scopeColor = (currentWeapon == WEAPON_SNIPER) ? Color.parseColor("#EF4444")
+        int scopeColor = ThriveWeaponPack.isNewWeapon(currentWeapon)
+                ? ThriveWeaponPack.getScopeColor(currentWeapon)
+                : ((currentWeapon == WEAPON_SNIPER) ? Color.parseColor("#EF4444")
                 : (currentWeapon == WEAPON_LASER ? Color.parseColor("#00F5D4")
-                   : (currentWeapon == WEAPON_ELECTRIC ? Color.parseColor("#38BDF8")
-                      : (currentWeapon == WEAPON_FLAMETHROWER || currentWeapon == WEAPON_SHOTGUN ? Color.parseColor("#FB923C") : Color.parseColor("#FACC15"))));
+                : (currentWeapon == WEAPON_ELECTRIC ? Color.parseColor("#38BDF8")
+                : (currentWeapon == WEAPON_FLAMETHROWER || currentWeapon == WEAPON_SHOTGUN ? Color.parseColor("#FB923C") : Color.parseColor("#FACC15")))));
 
         scopePaint.setColor(scopeColor); scopePaint.setAlpha(145); scopePaint.setStrokeWidth(2.0f * dp); scopePaint.setPathEffect(scopeDash);
 
-        if (currentWeapon == WEAPON_KNIFE || currentWeapon == WEAPON_SHOTGUN || currentWeapon == WEAPON_FLAMETHROWER) {
-            float halfDeg = (currentWeapon == WEAPON_KNIFE) ? 55f : (currentWeapon == WEAPON_SHOTGUN ? 18f : 16f);
+        if (currentWeapon == WEAPON_KNIFE || currentWeapon == WEAPON_SHOTGUN || currentWeapon == WEAPON_FLAMETHROWER
+                || currentWeapon == ThriveWeaponPack.WEAPON_ACID_SPRAYER || currentWeapon == ThriveWeaponPack.WEAPON_CRYO_CANNON
+                || currentWeapon == ThriveRealWeaponPack.WEAPON_KATANA || currentWeapon == ThriveRealWeaponPack.WEAPON_AA12) {
+            float halfDeg = (currentWeapon == ThriveRealWeaponPack.WEAPON_KATANA) ? 70f
+                    : (currentWeapon == WEAPON_KNIFE ? 55f
+                    : (currentWeapon == WEAPON_SHOTGUN || currentWeapon == ThriveRealWeaponPack.WEAPON_AA12 ? 18f : 16f));
             float leftRad = playerAngle - (float) Math.toRadians(halfDeg), rightRad = playerAngle + (float) Math.toRadians(halfDeg);
             canvas.drawLine(startX, startY, startX + (float) Math.cos(leftRad) * scopeDist, startY + (float) Math.sin(leftRad) * scopeDist, scopePaint);
             canvas.drawLine(startX, startY, startX + (float) Math.cos(rightRad) * scopeDist, startY + (float) Math.sin(rightRad) * scopeDist, scopePaint);
@@ -1740,11 +2324,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 canvas.drawPath(tempPath, paint);
             }
         } else {
-            int weaponType = (pk.kind == 2) ? WEAPON_MACHINE_GUN : (pk.kind == 3 ? WEAPON_SHOTGUN : (pk.kind == 4 ? WEAPON_ROCKET
-                                                                                                     : (pk.kind == 5 ? WEAPON_FLAMETHROWER : (pk.kind == 6 ? WEAPON_SNIPER : (pk.kind == 7 ? WEAPON_LASER : WEAPON_ELECTRIC)))));
-            int auraColor = (weaponType == WEAPON_MACHINE_GUN) ? Color.parseColor("#38BDF8")
+            int weaponType = ThriveWeaponPack.mapPickupKindToWeapon(pk.kind);
+            int auraColor = ThriveWeaponPack.isNewWeapon(weaponType)
+                    ? ThriveWeaponPack.getCrateAuraColor(weaponType)
+                    : ((weaponType == WEAPON_MACHINE_GUN) ? Color.parseColor("#38BDF8")
                     : (weaponType == WEAPON_SHOTGUN || weaponType == WEAPON_FLAMETHROWER ? Color.parseColor("#FB923C")
-                       : (weaponType == WEAPON_LASER ? Color.parseColor("#00F5D4") : (weaponType == WEAPON_ELECTRIC ? Color.parseColor("#A855F7") : Color.parseColor("#EF4444"))));
+                    : (weaponType == WEAPON_LASER ? Color.parseColor("#00F5D4") : (weaponType == WEAPON_ELECTRIC ? Color.parseColor("#A855F7") : Color.parseColor("#EF4444")))));
             drawTesseractWeaponCover(canvas, pk.x, pk.y, auraColor, weaponType);
         }
     }
@@ -1903,6 +2488,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private void drawSideProfileWeaponSilhouette(Canvas canvas, float cx, float cy, float s, int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) {
+            ThriveWeaponPack.drawSideProfileWeaponSilhouette(canvas, cx, cy, s, weaponType, paint, strokePaint, tempPath, tempRect);
+            return;
+        }
         canvas.save(); canvas.translate(cx, cy);
         strokePaint.setColor(Color.parseColor("#0D1B2A")); strokePaint.setStrokeWidth(1.8f * s);
         paint.setStyle(Paint.Style.FILL);
@@ -1965,6 +2554,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private void drawProjectile(Canvas canvas, Bullet b) {
+        if (ThriveWeaponPack.isNewWeapon(b.weaponType)) {
+            ThriveWeaponPack.drawProjectile(canvas, b.x, b.y, b.dx, b.dy, b.radius, b.weaponType, b.life, dp, starPhase, paint, strokePaint, tempPath, tempRect);
+            return;
+        }
         paint.setStyle(Paint.Style.FILL);
         float angle = (float) Math.atan2(b.dy, b.dx);
 
@@ -2017,6 +2610,77 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private static final int[] EARTH_VEST    = { 0xFF991B1B, 0xFF713F12, 0xFF1E293B, 0xFF064E3B, 0xFF18181B, 0xFF9A3412, 0xFF0F172A, 0xFF134E4A, 0xFF581C87, 0xFF701A75 };
     private static final int[] EARTH_SHLDR   = { 0xFFEF4444, 0xFFEAB308, 0xFFF97316, 0xFF10B981, 0xFF7F1D1D, 0xFFFB923C, 0xFFEF4444, 0xFF00F5D4, 0xFF38BDF8, 0xFFFF2A85 };
     private static final int[] EARTH_HELMET  = { 0xFFDC2626, 0xFF854D0E, 0xFF0F172A, 0xFF047857, 0xFF27272A, 0xFFEA580C, 0xFF334155, 0xFF0D9488, 0xFF6B21A8, 0xFF86198F };
+    private void performKatanaDashSlash() {
+        int statIdx = ThriveWeaponPack.getStatsIndex(ThriveRealWeaponPack.WEAPON_KATANA);
+        if (statIdx >= 0 && statIdx < weaponShotsUsed.length) weaponShotsUsed[statIdx]++;
+        playerSlashPhase = 1.0f;
+        vibrateForWeapon(ThriveRealWeaponPack.WEAPON_KATANA);
+        playSynthesizedWeaponSound(ThriveRealWeaponPack.WEAPON_KATANA, 0);
+
+        float cos = (float) Math.cos(playerAngle), sin = (float) Math.sin(playerAngle);
+        // Iaijutsu forward dash
+        playerX += cos * 22f * dp; playerY += sin * 22f * dp;
+        if (isSpaceMode) { playerVX += cos * 4.5f * dp; playerVY += sin * 4.5f * dp; }
+        resolveEntityObstacleCollisions(true, null);
+
+        float slashReach = getWeaponScopeDistance(ThriveRealWeaponPack.WEAPON_KATANA);
+        // Crimson crescent blade wave particles
+        for (int i = -6; i <= 6; i++) {
+            float a = playerAngle + i * 0.18f;
+            particles.add(new Particle(playerX + (float) Math.cos(a) * (playerRadius * 2.1f),
+                    playerY + (float) Math.sin(a) * (playerRadius * 2.1f),
+                    (float) Math.cos(a) * 5.2f * dp, (float) Math.sin(a) * 5.2f * dp,
+                    4.4f * dp, (i % 2 == 0) ? Color.parseColor("#F43F5E") : Color.WHITE, 12));
+        }
+
+        // Deflect / slice incoming enemy bullets inside the arc!
+        for (int i = bullets.size() - 1; i >= 0; i--) {
+            Bullet eb = bullets.get(i);
+            if (!eb.fromPlayer && Math.hypot(eb.x - playerX, eb.y - playerY) <= slashReach) {
+                createExplosion(eb.x, eb.y, Color.parseColor("#FDE047"), 4);
+                bullets.remove(i);
+            }
+        }
+
+        // Wide 160° blade slash (cuts right through Assassin shields)
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            float dx = e.x - playerX, dy = e.y - playerY, dist = (float) Math.hypot(dx, dy);
+            if (dist <= slashReach + e.radius) {
+                float angleToEnemy = (float) Math.atan2(dy, dx);
+                float angleDiff = (float) Math.atan2(Math.sin(angleToEnemy - playerAngle), Math.cos(angleToEnemy - playerAngle));
+                if (Math.abs(angleDiff) <= 1.45f || dist <= playerRadius + e.radius + 22f * dp) {
+                    e.hp -= 115f;
+                    createExplosion(e.x, e.y, Color.parseColor("#F43F5E"), 11);
+                    floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "IAI CUT -115", Color.parseColor("#FB7185")));
+                    if (dist > 1f) { e.x += (dx / dist) * 18f * dp; e.y += (dy / dist) * 18f * dp; resolveEntityObstacleCollisions(false, e); }
+                    if (e.hp <= 0) handleEnemyDefeated(i, e);
+                }
+            }
+        }
+    }
+
+    private void triggerJavelinBlast(float jx, float jy) {
+        float blastRadius = 150f * dp;
+        shockwaves.add(new Shockwave(jx, jy, blastRadius, Color.parseColor("#22C55E")));
+        shockwaves.add(new Shockwave(jx, jy, blastRadius * 0.65f, Color.parseColor("#FDE047")));
+        createExplosion(jx, jy, Color.parseColor("#F97316"), 28);
+        createExplosion(jx, jy, Color.parseColor("#FDE047"), 18);
+        screenShake = 16f * dp;
+        triggerVibration(80);
+        playSynthesizedWeaponSound(99, 0);
+
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            float dist = (float) Math.hypot(e.x - jx, e.y - jy);
+            if (dist <= blastRadius + e.radius) {
+                int dmg = Math.round(175f * (1f - (dist / (blastRadius + e.radius)) * 0.35f));
+                e.hp -= dmg;
+                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "JAVELIN -" + dmg, Color.parseColor("#4ADE80")));
+                if (e.hp <= 0) handleEnemyDefeated(i, e);
+            }
+        }
+    }
 
     private void drawHumanCharacter(Canvas canvas, float cx, float cy, float r, float angleRad,
                                     boolean isPlayer, int enemyType, int weaponType,
@@ -2073,6 +2737,32 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             tempPath.reset(); tempPath.moveTo(r * 0.98f, -r * 0.18f); tempPath.lineTo(r * 2.05f, -r * 0.04f); tempPath.lineTo(r * 1.72f, r * 0.22f); tempPath.lineTo(r * 0.98f, r * 0.18f); tempPath.close();
             paint.setColor(Color.parseColor("#F8FAFC")); canvas.drawPath(tempPath, paint); canvas.drawPath(tempPath, strokePaint);
             canvas.restore();
+        } else if (weaponType == ThriveWeaponPack.WEAPON_DUAL_SMG) {
+            float gunX = -recoilOffset;
+            for (int side = -1; side <= 1; side += 2) {
+                float armY = r * 0.62f * side;
+                paint.setColor(uniformColor);
+                tempRect.set(0f, armY - r * 0.18f, r * 0.80f, armY + r * 0.18f);
+                canvas.drawRoundRect(tempRect, r * 0.18f, r * 0.18f, paint); canvas.drawRoundRect(tempRect, r * 0.18f, r * 0.18f, strokePaint);
+                paint.setColor(skinColor);
+                canvas.drawCircle(r * 0.78f + gunX * 0.4f, armY, r * 0.16f, paint); canvas.drawCircle(r * 0.78f + gunX * 0.4f, armY, r * 0.16f, strokePaint);
+                ThriveWeaponPack.drawTopDownGun(canvas, r * 0.55f + gunX, armY, r, dp, weaponType, starPhase, paint, strokePaint, tempPath, tempRect);
+            }
+        } else if (weaponType == ThriveRealWeaponPack.WEAPON_KATANA) {
+            float swingDeg = (float) Math.sin(slashPhase * Math.PI) * -95f + 22f;
+            paint.setColor(uniformColor); tempRect.set(0f, -r * 0.90f, r * 0.72f, -r * 0.52f); canvas.drawRoundRect(tempRect, r * 0.18f, r * 0.18f, paint); canvas.drawRoundRect(tempRect, r * 0.18f, r * 0.18f, strokePaint);
+            paint.setColor(skinColor); canvas.drawCircle(r * 0.74f, -r * 0.70f, r * 0.17f, paint); canvas.drawCircle(r * 0.74f, -r * 0.70f, r * 0.17f, strokePaint);
+
+            canvas.save(); canvas.translate(r * 0.22f, r * 0.58f); canvas.rotate(swingDeg);
+            paint.setColor(uniformColor); tempRect.set(-r * 0.1f, -r * 0.20f, r * 0.78f, r * 0.20f); canvas.drawRoundRect(tempRect, r * 0.18f, r * 0.18f, paint); canvas.drawRoundRect(tempRect, r * 0.18f, r * 0.18f, strokePaint);
+            paint.setColor(skinColor); canvas.drawCircle(r * 0.76f, 0f, r * 0.19f, paint); canvas.drawCircle(r * 0.76f, 0f, r * 0.19f, strokePaint);
+            // Katana tsuba guard + long curved steel blade
+            paint.setColor(Color.parseColor("#FACC15")); tempRect.set(r * 0.82f, -r * 0.34f, r * 0.96f, r * 0.34f); canvas.drawRect(tempRect, paint); canvas.drawRect(tempRect, strokePaint);
+            tempPath.reset(); tempPath.moveTo(r * 0.96f, -r * 0.13f); tempPath.quadTo(r * 2.15f, -r * 0.26f, r * 3.15f, -r * 0.45f);
+            tempPath.lineTo(r * 2.95f, -r * 0.08f); tempPath.quadTo(r * 2.00f, r * 0.08f, r * 0.96f, r * 0.12f); tempPath.close();
+            paint.setColor(Color.parseColor("#F8FAFC")); canvas.drawPath(tempPath, paint); canvas.drawPath(tempPath, strokePaint);
+            canvas.restore();
+
         } else {
             float gunY = r * 0.36f, gunX = -recoilOffset;
             paint.setColor(uniformColor);
@@ -2116,6 +2806,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private void drawTopDownGun(Canvas canvas, float gx, float gy, float r, boolean isPlayer, int weaponType) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) {
+            ThriveWeaponPack.drawTopDownGun(canvas, gx, gy, r, dp, weaponType, starPhase, paint, strokePaint, tempPath, tempRect);
+            return;
+        }
         strokePaint.setColor(Color.parseColor("#0D1B2A")); strokePaint.setStrokeWidth(2.2f * dp); paint.setStyle(Paint.Style.FILL);
         if (weaponType == WEAPON_EAGLE) {
             tempRect.set(gx, gy - r * 0.16f, gx + r * 0.90f, gy + r * 0.16f); paint.setColor(isPlayer ? Color.parseColor("#F59E0B") : Color.parseColor("#475569"));
@@ -2166,7 +2860,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#CC0F172A")); canvas.drawCircle(mapCX, mapCY, mapR, paint);
         strokePaint.setColor(Color.parseColor("#3394A3B8")); strokePaint.setStrokeWidth(1.2f * dp);
         canvas.drawCircle(mapCX, mapCY, mapR * 0.5f, strokePaint);
-        canvas.drawLine(mapCX - mapR, mapCY, mapCX + mapR, mapCY, strokePaint); canvas.drawLine(mapCX, mapCY - mapR, mapCX, mapCX + mapR, strokePaint);
+        canvas.drawLine(mapCX - mapR, mapCY, mapCX + mapR, mapCY, strokePaint); canvas.drawLine(mapCX, mapCY - mapR, mapCX, mapCY + mapR, strokePaint);
 
         strokePaint.setColor(isSpaceMode ? Color.parseColor("#38BDF8") : Color.parseColor("#4CD964")); strokePaint.setStrokeWidth(2.5f * dp);
         canvas.drawCircle(mapCX, mapCY, mapR, strokePaint);
@@ -2211,27 +2905,31 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         textPaint.setColor(hudTitleColor); canvas.drawText(titleStr, textX, topY + 23f * dp, textPaint);
         subTextPaint.setColor(hudSubTextColor); canvas.drawText(subStr, textX, topY + 39f * dp, subTextPaint);
 
-        float knifePillTop = topY + pillH + 8f * dp, knifeBoxSize = 32f * dp, knifePillH = 44f * dp;
-        boolean knifeActive = (currentWeapon == WEAPON_KNIFE);
-        String kTitle = knifeActive ? "Knife Active • ∞" : "Quick Knife • ∞", kSub = knifeActive ? "Fastest • Tap for Gun" : "Kills Close Assassin";
+        if (!weaponPickerOpen) {
+            float knifePillTop = topY + pillH + 8f * dp, knifeBoxSize = 32f * dp, knifePillH = 44f * dp;
+            boolean knifeActive = (currentWeapon == WEAPON_KNIFE);
+            String kTitle = knifeActive ? "Knife Active • ∞" : "Quick Knife • ∞", kSub = knifeActive ? "Fastest • Tap for Gun" : "Kills Close Assassin";
 
-        textPaint.setTextSize(13.0f * dp); subTextPaint.setTextSize(10.0f * dp);
-        float kTextWidth = Math.max(textPaint.measureText(kTitle), subTextPaint.measureText(kSub));
-        float knifePillW = padStart + knifeBoxSize + textMarginStart + kTextWidth + 20f * dp, kLeftX = rightEdge - knifePillW;
+            textPaint.setTextSize(13.0f * dp); subTextPaint.setTextSize(10.0f * dp);
+            float kTextWidth = Math.max(textPaint.measureText(kTitle), subTextPaint.measureText(kSub));
+            float knifePillW = padStart + knifeBoxSize + textMarginStart + kTextWidth + 20f * dp, kLeftX = rightEdge - knifePillW;
 
-        rightKnifeBtnRect.set(kLeftX, knifePillTop, rightEdge, knifePillTop + knifePillH);
-        paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#20000000"));
-        tempRect.set(kLeftX, knifePillTop + 2f * dp, rightEdge, knifePillTop + knifePillH + 2f * dp); canvas.drawRoundRect(tempRect, knifePillH / 2f, knifePillH / 2f, paint);
-        paint.setColor(hudPillBgColor); canvas.drawRoundRect(rightKnifeBtnRect, knifePillH / 2f, knifePillH / 2f, paint);
+            rightKnifeBtnRect.set(kLeftX, knifePillTop, rightEdge, knifePillTop + knifePillH);
+            paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#20000000"));
+            tempRect.set(kLeftX, knifePillTop + 2f * dp, rightEdge, knifePillTop + knifePillH + 2f * dp); canvas.drawRoundRect(tempRect, knifePillH / 2f, knifePillH / 2f, paint);
+            paint.setColor(hudPillBgColor); canvas.drawRoundRect(rightKnifeBtnRect, knifePillH / 2f, knifePillH / 2f, paint);
 
-        float kBoxLeft = kLeftX + padStart, kBoxTop = knifePillTop + 6f * dp;
-        tempRect.set(kBoxLeft, kBoxTop, kBoxLeft + knifeBoxSize, kBoxTop + knifeBoxSize);
-        paint.setColor(knifeActive ? Color.parseColor("#34C759") : hudBoxBgColor); canvas.drawRoundRect(tempRect, 26f, 26f, paint);
-        drawSmartPillWeaponIcon(canvas, kBoxLeft + knifeBoxSize / 2f, kBoxTop + knifeBoxSize / 2f, 0.62f * dp, WEAPON_KNIFE, knifeActive ? Color.WHITE : hudIconColor);
+            float kBoxLeft = kLeftX + padStart, kBoxTop = knifePillTop + 6f * dp;
+            tempRect.set(kBoxLeft, kBoxTop, kBoxLeft + knifeBoxSize, kBoxTop + knifeBoxSize);
+            paint.setColor(knifeActive ? Color.parseColor("#34C759") : hudBoxBgColor); canvas.drawRoundRect(tempRect, 26f, 26f, paint);
+            drawSmartPillWeaponIcon(canvas, kBoxLeft + knifeBoxSize / 2f, kBoxTop + knifeBoxSize / 2f, 0.62f * dp, WEAPON_KNIFE, knifeActive ? Color.WHITE : hudIconColor);
 
-        float kTextX = kBoxLeft + knifeBoxSize + textMarginStart;
-        textPaint.setColor(hudTitleColor); canvas.drawText(kTitle, kTextX, knifePillTop + 20.5f * dp, textPaint);
-        subTextPaint.setColor(knifeActive ? Color.parseColor("#34C759") : hudSubTextColor); canvas.drawText(kSub, kTextX, knifePillTop + 34.5f * dp, subTextPaint);
+            float kTextX = kBoxLeft + knifeBoxSize + textMarginStart;
+            textPaint.setColor(hudTitleColor); canvas.drawText(kTitle, kTextX, knifePillTop + 20.5f * dp, textPaint);
+            subTextPaint.setColor(knifeActive ? Color.parseColor("#34C759") : hudSubTextColor); canvas.drawText(kSub, kTextX, knifePillTop + 34.5f * dp, subTextPaint);
+        } else {
+            drawWeaponIconPicker(canvas, rightEdge, topY + pillH + 8f * dp);
+        }
 
         textPaint.setTextAlign(Paint.Align.CENTER);
         if (System.currentTimeMillis() < streakBannerUntil && !streakBannerText.isEmpty()) {
@@ -2270,7 +2968,67 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
     }
 
+    private void drawWeaponIconPicker(Canvas canvas, float rightEdge, float panelTop) {
+        int cols = 6;
+        int rows = (int) Math.ceil(ALL_PLAYER_WEAPONS.length / (float) cols);
+        float pad = 10f * dp, gap = 6f * dp;
+        float maxAvailH = screenH - panelTop - 16f * dp;
+        float cellSize = Math.min(40f * dp, (maxAvailH - pad * 2f - gap * (rows - 1)) / rows);
+        cellSize = Math.max(26f * dp, cellSize);
+
+        float panelW = pad * 2f + cols * cellSize + (cols - 1) * gap;
+        float panelH = pad * 2f + rows * cellSize + (rows - 1) * gap;
+        float panelLeft = rightEdge - panelW;
+
+        weaponPickerPanelRect.set(panelLeft, panelTop, rightEdge, panelTop + panelH);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.parseColor("#30000000"));
+        tempRect.set(panelLeft, panelTop + 3f * dp, rightEdge, panelTop + panelH + 3f * dp);
+        canvas.drawRoundRect(tempRect, 20f * dp, 20f * dp, paint);
+
+        paint.setColor(hudPillBgColor);
+        canvas.drawRoundRect(weaponPickerPanelRect, 20f * dp, 20f * dp, paint);
+
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setStrokeWidth(1.4f * dp);
+        strokePaint.setColor(isSunnyDay ? Color.parseColor("#C6DEC0") : Color.parseColor("#3338BDF8"));
+        canvas.drawRoundRect(weaponPickerPanelRect, 20f * dp, 20f * dp, strokePaint);
+
+        int activeBoxBg = isSunnyDay ? Color.parseColor("#2E7D32") : Color.parseColor("#38BDF8");
+        int activeIconCol = isSunnyDay ? Color.WHITE : Color.parseColor("#041322");
+        float iconScale = cellSize * (0.72f / 38f);
+
+        for (int i = 0; i < ALL_PLAYER_WEAPONS.length; i++) {
+            int r = i / cols, c = i % cols;
+            float left = panelLeft + pad + c * (cellSize + gap);
+            float top = panelTop + pad + r * (cellSize + gap);
+            RectF slot = weaponPickerSlotRects[i];
+            slot.set(left, top, left + cellSize, top + cellSize);
+
+            int weaponId = ALL_PLAYER_WEAPONS[i];
+            boolean isSelected = (weaponId == currentWeapon);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(isSelected ? activeBoxBg : hudBoxBgColor);
+            canvas.drawRoundRect(slot, 10f * dp, 10f * dp, paint);
+
+            if (isSelected) {
+                strokePaint.setStrokeWidth(2.0f * dp);
+                strokePaint.setColor(isSunnyDay ? Color.parseColor("#1B5E20") : Color.WHITE);
+                canvas.drawRoundRect(slot, 10f * dp, 10f * dp, strokePaint);
+            }
+
+            drawSmartPillWeaponIcon(canvas, slot.centerX(), slot.centerY(), iconScale, weaponId,
+                    isSelected ? activeIconCol : hudIconColor);
+        }
+    }
+
     private void drawSmartPillWeaponIcon(Canvas canvas, float cx, float cy, float s, int weaponType, int iconColor) {
+        if (ThriveWeaponPack.isNewWeapon(weaponType)) {
+            ThriveWeaponPack.drawSmartPillWeaponIcon(canvas, cx, cy, s, weaponType, iconColor, paint, strokePaint, tempPath, tempRect);
+            return;
+        }
         canvas.save(); canvas.translate(cx, cy); paint.setStyle(Paint.Style.FILL); paint.setColor(iconColor);
         if (weaponType == WEAPON_KNIFE) {
             canvas.rotate(-28f);
@@ -2359,7 +3117,8 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         Star(float x, float y, float r, int c, float p) { this.x = x; this.y = y; this.radius = r; this.color = c; this.phase = p; }
     }
     private static class Bullet {
-        float x, y, dx, dy, radius, damage; boolean fromPlayer; int weaponType, life; String sourceCause;
+        float x, y, dx, dy, radius, damage; boolean fromPlayer; int weaponType, life, bouncesLeft = 0; String sourceCause;
+        List<Enemy> piercedEnemies = null;
         Bullet(float x, float y, float dx, float dy, float r, float dmg, boolean fp, int wt, int l, String cause) {
             this.x = x; this.y = y; this.dx = dx; this.dy = dy; this.radius = r; this.damage = dmg; this.fromPlayer = fp; this.weaponType = wt; this.life = l; this.sourceCause = cause;
         }
@@ -2378,6 +3137,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
     private static class Enemy {
         float x, y, radius, hp, maxHp, speed, angle; int type, burstCount = 0;
+        int freezeTicks = 0, poisonTicks = 0, burnTicks = 0; float poisonDmgPerTick = 0f;
         long lastShot = 0, lastBlockTextTime = 0;
         float walkPhase = (float) (Math.random() * Math.PI * 2), recoilOffset = 0f, slashPhase = 0f, strafeDir = Math.random() < 0.5 ? 1f : -1f;
         Enemy(float x, float y, float r, float hp, float spd, int t) { this.x = x; this.y = y; this.radius = r; this.hp = hp; this.maxHp = hp; this.speed = spd; this.type = t; }
