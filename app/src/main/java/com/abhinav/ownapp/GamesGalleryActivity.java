@@ -4,6 +4,8 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -308,6 +310,24 @@ public class GamesGalleryActivity extends AppCompatActivity {
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 
+    private final Runnable unlockGalleryOrientationRunnable = () -> {
+        if (!isFinishing() && !isDestroyed()) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER);
+        }
+    };
+
+    @Override
+    protected void onPause() {
+        getWindow().getDecorView().removeCallbacks(unlockGalleryOrientationRunnable);
+        int curOrient = getResources().getConfiguration().orientation;
+        if (curOrient == Configuration.ORIENTATION_LANDSCAPE) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } else {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
+        super.onPause();
+    }
+
     private Bitmap createThrivePreviewBitmap() {
         int w = 400, h = 300;
         Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -369,6 +389,7 @@ public class GamesGalleryActivity extends AppCompatActivity {
         super.onResume();
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         enforceStatusBarIcons();
+
     }
 
     @Override

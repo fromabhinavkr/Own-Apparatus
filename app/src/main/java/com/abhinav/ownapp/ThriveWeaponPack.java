@@ -30,17 +30,19 @@ public class ThriveWeaponPack {
     public static final int WEAPON_GRAVITY_GUN = 17;
     public static final int WEAPON_DUAL_SMG = 18;
 
-    public static final int TOTAL_PLAYER_WEAPONS = 29; // Knife(-1), 0..7, 9..18, 19..28
+    public static final int TOTAL_PLAYER_WEAPONS = 39; // Knife(-1), 0..7, 9..18, 19..28, 29..38
 
     public static boolean isNewWeapon(int weaponType) {
         return (weaponType >= WEAPON_MINIGUN && weaponType <= WEAPON_DUAL_SMG)
-                || ThriveRealWeaponPack.isRealWeapon(weaponType);
+                || ThriveRealWeaponPack.isRealWeapon(weaponType)
+                || ThriveLegendWeaponPack.isLegendWeapon(weaponType);
     }
 
     public static int getNextPlayerWeapon(int currentWeapon) {
         if (currentWeapon == Thrive2ndActivity.WEAPON_ELECTRIC) return WEAPON_MINIGUN;
         if (currentWeapon == WEAPON_DUAL_SMG) return ThriveRealWeaponPack.WEAPON_AK47;
-        if (currentWeapon == ThriveRealWeaponPack.WEAPON_KATANA) return Thrive2ndActivity.WEAPON_KNIFE;
+        if (currentWeapon == ThriveRealWeaponPack.WEAPON_KATANA) return ThriveLegendWeaponPack.WEAPON_URUMI;
+        if (currentWeapon == ThriveLegendWeaponPack.WEAPON_M202_FLASH) return Thrive2ndActivity.WEAPON_KNIFE;
         return currentWeapon + 1;
     }
 
@@ -53,6 +55,7 @@ public class ThriveWeaponPack {
 
     public static int mapPickupKindToWeapon(int kind) {
         if (ThriveRealWeaponPack.isRealWeapon(kind)) return kind;
+        if (ThriveLegendWeaponPack.isLegendWeapon(kind)) return kind;
         switch (kind) {
             case 2: return Thrive2ndActivity.WEAPON_MACHINE_GUN;
             case 3: return Thrive2ndActivity.WEAPON_SHOTGUN;
@@ -77,6 +80,7 @@ public class ThriveWeaponPack {
 
     public static float getWeightSpeedMultiplier(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getWeightSpeedMultiplier(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getWeightSpeedMultiplier(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return 0.72f;
             case WEAPON_GRENADE_LAUNCHER: return 0.82f;
@@ -95,6 +99,7 @@ public class ThriveWeaponPack {
 
     public static float getScopeDistance(int weaponType, float dp) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getScopeDistance(weaponType, dp);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getScopeDistance(weaponType, dp);
         switch (weaponType) {
             case WEAPON_MINIGUN: return 470f * dp;
             case WEAPON_GRENADE_LAUNCHER: return 430f * dp;
@@ -112,6 +117,7 @@ public class ThriveWeaponPack {
 
     public static float getTargetCameraZoom(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getTargetCameraZoom(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getTargetCameraZoom(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return 0.90f;
             case WEAPON_GRENADE_LAUNCHER: return 0.93f;
@@ -129,6 +135,7 @@ public class ThriveWeaponPack {
 
     public static int getDefaultAmmo(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getDefaultAmmo(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getDefaultAmmo(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return 140;
             case WEAPON_GRENADE_LAUNCHER: return 18;
@@ -146,6 +153,7 @@ public class ThriveWeaponPack {
 
     public static long getCooldownMs(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getCooldownMs(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getCooldownMs(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return 52L;
             case WEAPON_GRENADE_LAUNCHER: return 640L;
@@ -163,6 +171,7 @@ public class ThriveWeaponPack {
 
     public static String getShortName(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getShortName(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getShortName(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return "M134 Minigun";
             case WEAPON_GRENADE_LAUNCHER: return "MGL-6 Grenade";
@@ -180,6 +189,7 @@ public class ThriveWeaponPack {
 
     public static String getPowerDetails(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getPowerDetails(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getPowerDetails(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return "DMG: 24 • Rotary Hail";
             case WEAPON_GRENADE_LAUNCHER: return "DMG: 110 • Bounce Cluster";
@@ -197,6 +207,7 @@ public class ThriveWeaponPack {
 
     public static int getScopeColor(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getScopeColor(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getScopeColor(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return Color.parseColor("#F59E0B");
             case WEAPON_GRENADE_LAUNCHER: return Color.parseColor("#84CC16");
@@ -214,6 +225,7 @@ public class ThriveWeaponPack {
 
     public static int getCrateAuraColor(int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) return ThriveRealWeaponPack.getCrateAuraColor(weaponType);
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) return ThriveLegendWeaponPack.getCrateAuraColor(weaponType);
         switch (weaponType) {
             case WEAPON_MINIGUN: return Color.parseColor("#F59E0B");
             case WEAPON_GRENADE_LAUNCHER: return Color.parseColor("#22C55E");
@@ -231,6 +243,7 @@ public class ThriveWeaponPack {
 
     public static void vibrateForWeapon(Vibrator vibrator, boolean enabled, int weaponType) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) { ThriveRealWeaponPack.vibrateForWeapon(vibrator, enabled, weaponType); return; }
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) { ThriveLegendWeaponPack.vibrateForWeapon(vibrator, enabled, weaponType); return; }
         if (!enabled || vibrator == null || !vibrator.hasVibrator()) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -254,6 +267,7 @@ public class ThriveWeaponPack {
 
     public static void playWeaponSound(ExecutorService audioExecutor, boolean musicEnabled, final int weaponType, long[] lastSoundTimeMs) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) { ThriveRealWeaponPack.playWeaponSound(audioExecutor, musicEnabled, weaponType, lastSoundTimeMs); return; }
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) { ThriveLegendWeaponPack.playWeaponSound(audioExecutor, musicEnabled, weaponType, 0, lastSoundTimeMs); return; }
         if (!musicEnabled || audioExecutor == null) return;
         long now = System.currentTimeMillis();
         int throttleMs = (weaponType == WEAPON_MINIGUN || weaponType == WEAPON_DUAL_SMG) ? 45
@@ -394,6 +408,7 @@ public class ThriveWeaponPack {
     public static void drawSmartPillWeaponIcon(Canvas canvas, float cx, float cy, float s, int weaponType,
                                                int iconColor, Paint paint, Paint strokePaint, Path path, RectF rect) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) { ThriveRealWeaponPack.drawSmartPillWeaponIcon(canvas, cx, cy, s, weaponType, iconColor, paint, strokePaint, path, rect); return; }
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) { ThriveLegendWeaponPack.drawSmartPillWeaponIcon(canvas, cx, cy, s, weaponType, iconColor, paint, strokePaint, path, rect); return; }
         canvas.save();
         canvas.translate(cx, cy);
         paint.setStyle(Paint.Style.FILL);
@@ -739,6 +754,7 @@ public class ThriveWeaponPack {
     public static void drawSideProfileWeaponSilhouette(Canvas canvas, float cx, float cy, float s, int weaponType,
                                                        Paint paint, Paint strokePaint, Path path, RectF rect) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) { ThriveRealWeaponPack.drawSideProfileWeaponSilhouette(canvas, cx, cy, s, weaponType, paint, strokePaint, path, rect); return; }
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) { ThriveLegendWeaponPack.drawSideProfileWeaponSilhouette(canvas, cx, cy, s, weaponType, paint, strokePaint, path, rect); return; }
         canvas.save();
         canvas.translate(cx, cy);
         strokePaint.setStyle(Paint.Style.STROKE);
@@ -916,6 +932,7 @@ public class ThriveWeaponPack {
     public static void drawTopDownGun(Canvas canvas, float gx, float gy, float r, float dp, int weaponType,
                                       float starPhase, Paint paint, Paint strokePaint, Path path, RectF rect) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) { ThriveRealWeaponPack.drawTopDownGun(canvas, gx, gy, r, dp, weaponType, starPhase, paint, strokePaint, path, rect); return; }
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) { ThriveLegendWeaponPack.drawTopDownGun(canvas, gx, gy, r, dp, weaponType, starPhase, paint, strokePaint, path, rect); return; }
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setColor(Color.parseColor("#0D1B2A"));
         strokePaint.setStrokeWidth(2.1f * dp);
@@ -1064,6 +1081,8 @@ public class ThriveWeaponPack {
                                       int weaponType, int life, float dp, float starPhase,
                                       Paint paint, Paint strokePaint, Path path, RectF rect) {
         if (ThriveRealWeaponPack.isRealWeapon(weaponType)) { ThriveRealWeaponPack.drawProjectile(canvas, x, y, dx, dy, radius, weaponType, life, dp, starPhase, paint, strokePaint, path, rect); return; }
+        if (ThriveLegendWeaponPack.isLegendWeapon(weaponType)) { ThriveLegendWeaponPack.drawProjectile(canvas, x, y, dx, dy, radius, weaponType, life, dp, starPhase, paint, strokePaint, path, rect); return; }
+
         paint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         float angleDeg = (float) Math.toDegrees(Math.atan2(dy, dx));

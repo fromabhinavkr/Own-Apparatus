@@ -3,21 +3,29 @@ package com.abhinav.ownapp;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.os.Build;
 import android.widget.RemoteViews;
 
+/**
+ * WaterWidgetProvider manages the interactive liquid water home screen & in-app widget.
+ * It syncs play/pause state cleanly with WaterSensorService, renders a realistic liquid
+ * water frame even when paused, and uses crash-safe smart service startup.
+ */
 public class WaterWidgetProvider extends AppWidgetProvider {
 
     public static final String ACTION_TOGGLE = "TOGGLE_WATER";
-    private static final String PREFS_NAME = "WaterWidgetPrefs";
-    private static final String PREF_IS_RUNNING = "is_running_";
+    public static final String PREFS_NAME = "WaterWidgetPrefs";
+    public static final String PREF_IS_RUNNING = "is_running_";
+    public static final String PREF_GLOBAL_RUNNING = "water_global_running";
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+        if (appWidgetIds == null) return;
         for (int appWidgetId : appWidgetIds) {
             updateWidgetUI(context, appWidgetManager, appWidgetId);
         }
@@ -25,68 +33,117 @@ public class WaterWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        super.onReceive(context, intent);
+        try {
+            super.onReceive(context, intent);
+        } catch (Throwable ignored) {}
+
+        if (intent == null) return;
 
         if (ACTION_TOGGLE.equals(intent.getAction())) {
-            int appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            int appWidgetId = intent.getIntExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_ID,
+                    AppWidgetManager.INVALID_APPWIDGET_ID
+            );
 
-            if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-                return;
-            }
-
-            // Read the running state
+            // Determine current true running state (prefer live service state to avoid desync)
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            boolean isRunning = prefs.getBoolean(PREF_IS_RUNNING + appWidgetId, false);
+            boolean currentlyRunning = WaterSensorService.isServiceRunning()
+                    || prefs.getBoolean(PREF_GLOBAL_RUNNING, false);
 
-            boolean newState = !isRunning;
-            prefs.edit().putBoolean(PREF_IS_RUNNING + appWidgetId, newState).apply();
+            boolean newState = !currentlyRunning;
+            SharedPreferences.Editor editor = prefs.edit().putBoolean(PREF_GLOBAL_RUNNING, newState);
+            if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                editor.putBoolean(PREF_IS_RUNNING + appWidgetId, newState);
+            }
+            editor.apply();
 
-            Intent serviceIntent = new Intent(context, WaterSensorService.class);
+            // Keep MainActivity auto-start pause state synchronized with user tap
+            MainActivity.setWidgetUserPaused(context, WaterWidgetProvider.class, !newState);
+
             if (newState) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(serviceIntent);
-                } else {
-                    context.startService(serviceIntent);
-                }
+                // Smart start avoids Android 12+ foreground service exceptions when hosted in-app
+                MainActivity.startWidgetServiceSmart(context, WaterSensorService.class, WaterWidgetProvider.class);
             } else {
-                context.stopService(serviceIntent);
+                try {
+                    context.stopService(new Intent(context.getApplicationContext(), WaterSensorService.class));
+                } catch (Throwable ignored) {}
             }
 
-            updateWidgetUI(context, AppWidgetManager.getInstance(context), appWidgetId);
+            // Refresh all active water widget instances so icons & water frame stay synchronized
+            try {
+                AppWidgetManager awm = AppWidgetManager.getInstance(context.getApplicationContext());
+                int[] allIds = awm.getAppWidgetIds(new ComponentName(context, WaterWidgetProvider.class));
+                if (allIds != null && allIds.length > 0) {
+                    for (int id : allIds) {
+                        prefs.edit().putBoolean(PREF_IS_RUNNING + id, newState).apply();
+                        updateWidgetUI(context, awm, id);
+                    }
+                } else if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    updateWidgetUI(context, awm, appWidgetId);
+                }
+            } catch (Throwable ignored) {}
         }
     }
 
-    private void updateWidgetUI(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
-        // 1. Get the running state from the Water prefs
-        SharedPreferences waterPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        boolean isRunning = waterPrefs.getBoolean(PREF_IS_RUNNING + appWidgetId, false);
+    @Override
+    public void onDisabled(Context context) {
+        super.onDisabled(context);
+        // Stop sensor service cleanly once the last water widget is removed
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putBoolean(PREF_GLOBAL_RUNNING, false).apply();
+            context.stopService(new Intent(context.getApplicationContext(), WaterSensorService.class));
+        } catch (Throwable ignored) {}
+    }
 
-        // 2. Get the global Theme state from the Snake prefs!
-        SharedPreferences themePrefs = context.getSharedPreferences(SnakeWidget.PREFS_NAME, Context.MODE_PRIVATE);
-        boolean isDarkTheme = themePrefs.getBoolean(SnakeWidget.PREF_IS_DARK, true);
-
-        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.water_widget);
-
-        // 3. Tint the new background layer based on the theme
-        int rootBgColor = isDarkTheme ? Color.parseColor("#151515") : Color.WHITE;
-        views.setInt(R.id.water_bg_layer, "setColorFilter", rootBgColor);
-
-        // 4. Update Play/Pause icon
-        int iconRes = isRunning ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
-        views.setImageViewResource(R.id.btn_toggle_water, iconRes);
-
-        Intent intent = new Intent(context, WaterWidgetProvider.class);
+    /**
+     * Builds the PendingIntent used by the play/pause toggle button on each widget instance.
+     * Shared with WaterSensorService so frame updates never lose button clickability.
+     */
+    public static PendingIntent createTogglePendingIntent(Context context, int appWidgetId) {
+        Intent intent = new Intent(context.getApplicationContext(), WaterWidgetProvider.class);
         intent.setAction(ACTION_TOGGLE);
         intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
 
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(
-                context,
+        return PendingIntent.getBroadcast(
+                context.getApplicationContext(),
                 appWidgetId,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        views.setOnClickPendingIntent(R.id.btn_toggle_water, pendingIntent);
+    }
 
-        appWidgetManager.updateAppWidget(appWidgetId, views);
+    private void updateWidgetUI(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
+        try {
+            SharedPreferences waterPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            boolean isRunning = WaterSensorService.isServiceRunning()
+                    || waterPrefs.getBoolean(PREF_GLOBAL_RUNNING, false);
+
+            // Global theme state shared across widgets
+            SharedPreferences themePrefs = context.getSharedPreferences(SnakeWidget.PREFS_NAME, Context.MODE_PRIVATE);
+            boolean isDarkTheme = themePrefs.getBoolean(SnakeWidget.PREF_IS_DARK, true);
+
+            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.water_widget);
+
+            // Tint container background and play/pause icon based on theme
+            int rootBgColor = isDarkTheme ? Color.parseColor("#151515") : Color.WHITE;
+            int iconTintColor = isDarkTheme ? Color.WHITE : Color.parseColor("#222222");
+            views.setInt(R.id.water_bg_layer, "setColorFilter", rootBgColor);
+            views.setInt(R.id.btn_toggle_water, "setColorFilter", iconTintColor);
+
+            int iconRes = isRunning ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
+            views.setImageViewResource(R.id.btn_toggle_water, iconRes);
+            views.setOnClickPendingIntent(R.id.btn_toggle_water, createTogglePendingIntent(context, appWidgetId));
+
+            // Render a realistic resting liquid frame immediately when paused or newly placed
+            if (!WaterSensorService.isServiceRunning()) {
+                Bitmap staticWater = WaterSensorService.renderStaticWaterFrame(isDarkTheme);
+                if (staticWater != null) {
+                    views.setImageViewBitmap(R.id.water_canvas, staticWater);
+                }
+            }
+
+            appWidgetManager.updateAppWidget(appWidgetId, views);
+        } catch (Throwable ignored) {}
     }
 }

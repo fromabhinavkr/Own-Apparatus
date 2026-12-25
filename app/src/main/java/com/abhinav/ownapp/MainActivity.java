@@ -12,6 +12,7 @@ import android.graphics.drawable.*;
 import android.os.*;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
+import android.util.DisplayMetrics;
 import android.util.SizeF;
 import android.util.TypedValue;
 import android.view.*;
@@ -39,20 +40,21 @@ public class MainActivity extends AppCompatActivity {
     public static Bitmap sThemeSnapshot = null;
     public static int sRevealX = -1, sRevealY = -1, sPillX = -1, sPillY = -1, sPillWidth = -1, sPillHeight = -1;
 
-    private static final int REQ_NET_NOTIF = 201, APPWIDGET_HOST_ID = 1024;
+    private static final int REQ_NET_NOTIF = 201, APPWIDGET_HOST_ID = 1024, MAX_HOME_PAGES = 8;
     private static final String PREF_NET_SPEED = "net_speed_enabled", PREF_HOME_PAGES = "home_pages_v5", PREF_HOME_PAGES_V4 = "home_pages_v4", PREF_LAST_PAGE = "home_last_page", PREF_IN_APP_IDS = "in_app_hosted_widget_ids", PREF_USER_PAUSED_PREFIX = "widget_user_paused_";
     private static final String MOD_TOP_PILL = "top_pill", MOD_RAM = "ram_card", MOD_STORAGE = "storage_card", MOD_BATTERY = "battery_card", MOD_HW_PREFIX = "hw:";
 
     private SharedPreferences prefs;
     private AppWidgetManager appWidgetManager;
-    private AppWidgetHost appWidgetHost;
+    private SafeAppWidgetHost appWidgetHost;
     private boolean isHostListening = false, isResizingWidget = false, isRebuilding = false, rebuildScheduled = false, isSwitchingTheme = false;
     private final android.util.SparseArray<AppWidgetHostView> hostViewCache = new android.util.SparseArray<>();
     private int pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private String pendingProviderCls = null;
 
     private int themeState = 1, currentThemeTextColor, secondaryTextColor, rootBgColor, cardBgColor, innerPillBgColor, chipBgColor, strokeColor, accentColor;
-    private int currentPage = 0, pagerWidth = 0, lastBuiltPagerWidth = 0, sysBottomInset = 0, dragEdgeDir = 0;
+    private int currentPage = 0, pagerWidth = 0, pagerHeight = 0, lastBuiltPagerWidth = 0, lastBuiltPagerHeight = 0;
+    private int sysBottomInset = 0, sysLeftInset = 0, sysRightInset = 0, dragEdgeDir = 0, pendingCanonicalPage = -1;
     private boolean isCustomizeMode = false;
 
     private TextClock tvTime;
@@ -60,18 +62,24 @@ public class MainActivity extends AppCompatActivity {
     private ValueAnimator gradientAnimator;
     private FrameLayout mainRoot, bottomDockWrapper, dockWidgets, dockGames, dockHome, dockUtilities, dockTools;
     private LinearLayout homeStagingContainer, customizeBar, bottomDockCapsule, pagerTrack, pageDotsBar;
+    private TextView btnDelPage;
     private HomePagerView homePager;
     private ImageView ivDockHome;
     private View headerLayoutView, ramCardView, storageCardView, batteryCardView;
     private RamGraphView ramGraphView;
 
+    // Canonical saved pages (only modified by explicit user edits, never mutated by rotation)
     private final List<List<String>> homePages = new ArrayList<>();
+    // Computed non-scrolling viewport pages for the current orientation (non-destructive overflow)
+    private final List<List<String>> displayPages = new ArrayList<>();
+    private final List<Integer> displayCanonicalMap = new ArrayList<>();
+    private final List<Boolean> displayOverflowFlags = new ArrayList<>();
     private final Map<String, AppWidgetProviderInfo> installedWidgetInfoMap = new HashMap<>();
     private final List<AppWidgetEntry> appWidgetsCatalog = new ArrayList<>();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable edgeFlipRunnable = () -> {
         if (dragEdgeDir < 0 && currentPage > 0) scrollToPage(currentPage - 1, true);
-        else if (dragEdgeDir > 0 && currentPage < homePages.size() - 1) scrollToPage(currentPage + 1, true);
+        else if (dragEdgeDir > 0 && currentPage < displayPages.size() - 1) scrollToPage(currentPage + 1, true);
         dragEdgeDir = 0;
     };
 
@@ -80,7 +88,7 @@ public class MainActivity extends AppCompatActivity {
                 int id = res.getData() != null ? res.getData().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId) : pendingWidgetId;
                 String cls = pendingProviderCls; pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID; pendingProviderCls = null;
                 if (res.getResultCode() == RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID && cls != null) checkConfigureAndFinishAdd(id, cls);
-                else if (id != AppWidgetManager.INVALID_APPWIDGET_ID) try { appWidgetHost.deleteAppWidgetId(id); } catch (Exception ignored) {}
+                else if (id != AppWidgetManager.INVALID_APPWIDGET_ID) safeDeleteAppWidgetId(id);
             }
     );
 
@@ -89,13 +97,164 @@ public class MainActivity extends AppCompatActivity {
                 int id = res.getData() != null ? res.getData().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId) : pendingWidgetId;
                 String cls = pendingProviderCls; pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID; pendingProviderCls = null;
                 if (res.getResultCode() == RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID && cls != null) commitHostedWidgetToCurrentPage(id, cls);
-                else if (id != AppWidgetManager.INVALID_APPWIDGET_ID) try { appWidgetHost.deleteAppWidgetId(id); } catch (Exception ignored) {}
+                else if (id != AppWidgetManager.INVALID_APPWIDGET_ID) safeDeleteAppWidgetId(id);
             }
     );
 
     private final BroadcastReceiver alarmStateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { if ("com.abhinav.ownapp.ALARM_UPDATED".equals(i.getAction())) refreshAlarmGradientState(); }
     };
+
+    // ==================== CRASH-ISOLATED APPWIDGET HOST & HOST VIEW ====================
+    // Prevents any crashing, malformed, or OOM RemoteViews from crashing MainActivity.
+    private class SafeAppWidgetHost extends AppWidgetHost {
+        SafeAppWidgetHost(Context context, int hostId) {
+            super(context, hostId);
+        }
+
+        @Override
+        protected AppWidgetHostView onCreateView(Context context, int appWidgetId, AppWidgetProviderInfo appWidget) {
+            return new SafeAppWidgetHostView(context, appWidgetId, appWidget);
+        }
+
+        @Override
+        protected void onProviderChanged(int appWidgetId, AppWidgetProviderInfo appWidget) {
+            try { super.onProviderChanged(appWidgetId, appWidget); } catch (Throwable ignored) {}
+        }
+
+        @Override
+        protected void onProvidersChanged() {
+            try { super.onProvidersChanged(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private class SafeAppWidgetHostView extends AppWidgetHostView {
+        private final int hostedWidgetId;
+        private final String providerClsName;
+        private boolean fallbackActive = false;
+
+        SafeAppWidgetHostView(Context context, int appWidgetId, AppWidgetProviderInfo info) {
+            super(context);
+            this.hostedWidgetId = appWidgetId;
+            this.providerClsName = (info != null && info.provider != null) ? info.provider.getClassName() : null;
+        }
+
+        @Override
+        public void updateAppWidget(RemoteViews remoteViews) {
+            try {
+                fallbackActive = false;
+                super.updateAppWidget(remoteViews);
+            } catch (Throwable t) {
+                showSafeFallbackAsync("Widget crashed");
+            }
+        }
+
+        @Override
+        public void updateAppWidgetSize(Bundle newOptions, int minWidth, int minHeight, int maxWidth, int maxHeight) {
+            try { super.updateAppWidgetSize(newOptions, minWidth, minHeight, maxWidth, maxHeight); } catch (Throwable ignored) {}
+        }
+
+        @Override
+        public void updateAppWidgetSize(Bundle newOptions, List<SizeF> sizes) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) super.updateAppWidgetSize(newOptions, sizes);
+            } catch (Throwable ignored) {}
+        }
+
+        @Override
+        protected View getErrorView() {
+            return createWidgetFallbackCard("Widget unavailable", providerClsName, hostedWidgetId);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            try {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            } catch (Throwable t) {
+                showSafeFallbackAsync("Widget layout error");
+                setMeasuredDimension(resolveSize(dp(80), widthMeasureSpec), resolveSize(dp(80), heightMeasureSpec));
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            try {
+                super.onLayout(changed, left, top, right, bottom);
+            } catch (Throwable t) {
+                showSafeFallbackAsync("Widget layout error");
+            }
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (fallbackActive && getChildCount() == 0) return;
+            try {
+                super.dispatchDraw(canvas);
+            } catch (Throwable t) {
+                showSafeFallbackAsync("Widget render error");
+            }
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            try {
+                return super.dispatchTouchEvent(ev);
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
+        private void showSafeFallbackAsync(String reason) {
+            if (fallbackActive) return;
+            fallbackActive = true;
+            post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                try {
+                    removeAllViews();
+                    addView(createWidgetFallbackCard(reason, providerClsName, hostedWidgetId), new FrameLayout.LayoutParams(-1, -1));
+                } catch (Throwable ignored) {}
+            });
+        }
+    }
+
+    private View createWidgetFallbackCard(String reason, String providerCls, int widgetId) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(10), dp(10), dp(10), dp(10));
+        box.setBackground(makeBg(cardBgColor, dp(20), dp(1), strokeColor));
+
+        TextView title = new TextView(this);
+        title.setText(reason);
+        title.setTextSize(11f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(currentThemeTextColor);
+        title.setGravity(Gravity.CENTER);
+        title.setMaxLines(2);
+
+        TextView reload = new TextView(this);
+        reload.setText("Tap to reload");
+        reload.setTextSize(10f);
+        reload.setTextColor(accentColor);
+        reload.setGravity(Gravity.CENTER);
+        reload.setPadding(0, dp(4), 0, 0);
+
+        box.addView(title);
+        box.addView(reload);
+        box.setOnClickListener(v -> {
+            if (!isCustomizeMode && providerCls != null && widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                hostViewCache.remove(widgetId);
+                scheduleRebuild();
+                uiHandler.postDelayed(() -> triggerSingleWidgetUpdate(providerCls, widgetId), 120);
+            }
+        });
+        return box;
+    }
+
+    private void safeDeleteAppWidgetId(int id) {
+        if (appWidgetHost == null || id == AppWidgetManager.INVALID_APPWIDGET_ID) return;
+        try { appWidgetHost.deleteAppWidgetId(id); } catch (Throwable ignored) {}
+    }
 
     // ==================== PUBLIC WIDGET SERVICE HOOKS ====================
     public static boolean isOwnHomeInForeground() { return sOwnHomeInForeground; }
@@ -107,7 +266,7 @@ public class MainActivity extends AppCompatActivity {
             if (allIds == null || allIds.length == 0) return false;
             Set<Integer> inAppIds = getSavedInAppWidgetIds(ctx);
             for (int id : allIds) if (!inAppIds.contains(id)) return true;
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         return false;
     }
 
@@ -122,9 +281,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public static void startWidgetServiceSmart(Context ctx, Class<?> serviceCls, Class<?> providerCls) {
-        Intent i = new Intent(ctx.getApplicationContext(), serviceCls);
-        if (shouldRunAsForegroundWidget(ctx, providerCls) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.getApplicationContext().startForegroundService(i);
-        else { i.putExtra(EXTRA_IN_APP_START, true); ctx.getApplicationContext().startService(i); }
+        try {
+            Intent i = new Intent(ctx.getApplicationContext(), serviceCls);
+            if (shouldRunAsForegroundWidget(ctx, providerCls) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.getApplicationContext().startForegroundService(i);
+            else { i.putExtra(EXTRA_IN_APP_START, true); ctx.getApplicationContext().startService(i); }
+        } catch (Throwable ignored) {}
     }
 
     private static Set<Integer> getSavedInAppWidgetIds(Context ctx) {
@@ -133,7 +294,7 @@ public class MainActivity extends AppCompatActivity {
             SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(SnakeWidget.PREFS_NAME, MODE_PRIVATE);
             JSONArray arr = new JSONArray(p.getString(PREF_IN_APP_IDS, "[]"));
             for (int i = 0; i < arr.length(); i++) out.add(arr.getInt(i));
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         return out;
     }
 
@@ -147,7 +308,7 @@ public class MainActivity extends AppCompatActivity {
         for (Class<?>[] pair : pairs) {
             if (hostedProviders.contains(pair[0].getName()) && !isWidgetUserPaused(this, pair[0])) {
                 Intent i = new Intent(getApplicationContext(), pair[1]); i.putExtra(EXTRA_IN_APP_START, true); i.putExtra(EXTRA_AUTO_START, true);
-                try { startService(i); } catch (Exception ignored) {}
+                try { startService(i); } catch (Throwable ignored) {}
             }
         }
     }
@@ -157,11 +318,12 @@ public class MainActivity extends AppCompatActivity {
         for (Class<?>[] pair : pairs) {
             if (!hasExternalLauncherWidget(this, pair[0])) {
                 sSilentStopServices.add(pair[1].getName());
-                try { stopService(new Intent(getApplicationContext(), pair[1])); } catch (Exception ignored) {}
+                try { stopService(new Intent(getApplicationContext(), pair[1])); } catch (Throwable ignored) {}
             }
         }
     }
 
+    // ==================== LIFECYCLE ====================
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         sThemeGen++; sIsThemeRecreating = false;
@@ -180,7 +342,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         appWidgetManager = AppWidgetManager.getInstance(getApplicationContext());
-        appWidgetHost = new AppWidgetHost(getApplicationContext(), APPWIDGET_HOST_ID);
+        appWidgetHost = new SafeAppWidgetHost(getApplicationContext(), APPWIDGET_HOST_ID);
         ensureHostListening(true);
 
         DeviceStatsHelper.setupDashboard(this, themeState != 0);
@@ -190,8 +352,12 @@ public class MainActivity extends AppCompatActivity {
         initMultiPageHome(); handleThemeCircularReveal();
 
         ViewCompat.setOnApplyWindowInsetsListener(bottomDockWrapper, (v, insets) -> {
-            int nb = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
-            if (nb != sysBottomInset) { sysBottomInset = nb; updateBottomChromeMargins(); updatePageScrollPaddingsInPlace(); }
+            Insets sb = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            if (sb.bottom != sysBottomInset || sb.left != sysLeftInset || sb.right != sysRightInset) {
+                sysBottomInset = sb.bottom; sysLeftInset = sb.left; sysRightInset = sb.right;
+                updateBottomChromeMargins();
+                scheduleRebuild();
+            }
             return insets;
         });
 
@@ -204,9 +370,21 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        pendingCanonicalPage = getCanonicalPageForDisplay(currentPage);
+        applyResponsiveChromeSizing();
+        updateBottomChromeMargins();
+        scheduleRebuild();
+    }
+
     private void ensureHostListening(boolean listen) {
         if (appWidgetHost == null || isHostListening == listen) return;
-        try { if (listen) appWidgetHost.startListening(); else appWidgetHost.stopListening(); isHostListening = listen; } catch (Exception ignored) {}
+        try {
+            if (listen) appWidgetHost.startListening(); else appWidgetHost.stopListening();
+            isHostListening = listen;
+        } catch (Throwable ignored) {}
     }
 
     @Override protected void onStart() { super.onStart(); ensureHostListening(true); }
@@ -247,7 +425,7 @@ public class MainActivity extends AppCompatActivity {
                     ? appWidgetManager.getInstalledProvidersForPackage(getPackageName(), null) : appWidgetManager.getInstalledProviders();
             if (providers != null) for (AppWidgetProviderInfo info : providers)
                 if (info.provider != null && getPackageName().equals(info.provider.getPackageName())) installedWidgetInfoMap.put(info.provider.getClassName(), info);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
 
         appWidgetsCatalog.add(new AppWidgetEntry(DrawingWidgetProvider.class, "Drawing", Color.parseColor("#EC4899"), "D", R.drawable.drawing_preview, true));
         appWidgetsCatalog.add(new AppWidgetEntry(Photowidget.class, "Photo Display", Color.parseColor("#3B82F6"), "P", R.drawable.earth_map, true));
@@ -279,10 +457,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private Drawable loadRealWidgetDrawable(AppWidgetEntry e) {
-        if (e.previewResId != 0) try { Drawable d = ContextCompat.getDrawable(this, e.previewResId); if (d != null) return d; } catch (Exception ignored) {}
+        if (e.previewResId != 0) try { Drawable d = ContextCompat.getDrawable(this, e.previewResId); if (d != null) return d; } catch (Throwable ignored) {}
         AppWidgetProviderInfo info = installedWidgetInfoMap.get(e.providerClass.getName());
         if (info != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            try { Drawable d = info.loadPreviewImage(this, 0); return d != null ? d : info.loadIcon(this, 0); } catch (Exception ignored) {}
+            try { Drawable d = info.loadPreviewImage(this, 0); return d != null ? d : info.loadIcon(this, 0); } catch (Throwable ignored) {}
         }
         return null;
     }
@@ -306,14 +484,20 @@ public class MainActivity extends AppCompatActivity {
         mainRoot.addView(homePager, 0, new FrameLayout.LayoutParams(-1, -1));
 
         homePager.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int newW = r - l;
-            if (newW > 0 && newW != pagerWidth) {
-                pagerWidth = newW;
+            int newW = r - l, newH = b - t;
+            boolean sizeChanged = (newW > 0 && newW != pagerWidth) || (newH > 0 && newH != pagerHeight);
+            if (sizeChanged) {
+                if (newW > 0) pagerWidth = newW;
+                if (newH > 0) pagerHeight = newH;
                 for (int i = 0; i < pagerTrack.getChildCount(); i++) {
                     ViewGroup.LayoutParams lp = pagerTrack.getChildAt(i).getLayoutParams();
                     if (lp != null && lp.width != pagerWidth) { lp.width = pagerWidth; pagerTrack.getChildAt(i).setLayoutParams(lp); }
                 }
-                if (!isResizingWidget && lastBuiltPagerWidth > 0 && Math.abs(newW - lastBuiltPagerWidth) > dp(20)) scheduleRebuild();
+                if (!isResizingWidget && ((lastBuiltPagerWidth > 0 && Math.abs(pagerWidth - lastBuiltPagerWidth) > dp(12))
+                        || (lastBuiltPagerHeight > 0 && Math.abs(pagerHeight - lastBuiltPagerHeight) > dp(12))
+                        || lastBuiltPagerHeight == 0)) {
+                    scheduleRebuild();
+                }
                 homePager.post(() -> homePager.scrollTo(currentPage * pagerWidth, 0));
             }
         });
@@ -321,9 +505,9 @@ public class MainActivity extends AppCompatActivity {
         homePager.setOnDragListener((v, ev) -> {
             int act = ev.getAction();
             if (act == DragEvent.ACTION_DRAG_STARTED) return true;
-            if (act == DragEvent.ACTION_DRAG_LOCATION && homePages.size() > 1) {
+            if (act == DragEvent.ACTION_DRAG_LOCATION && displayPages.size() > 1) {
                 int w = v.getWidth(), edge = dp(40);
-                int dir = (ev.getX() < edge && currentPage > 0) ? -1 : ((ev.getX() > w - edge && currentPage < homePages.size() - 1) ? 1 : 0);
+                int dir = (ev.getX() < edge && currentPage > 0) ? -1 : ((ev.getX() > w - edge && currentPage < displayPages.size() - 1) ? 1 : 0);
                 if (dir != dragEdgeDir) {
                     uiHandler.removeCallbacks(edgeFlipRunnable); dragEdgeDir = dir;
                     if (dir != 0) uiHandler.postDelayed(edgeFlipRunnable, 420);
@@ -339,32 +523,84 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(-2, -2); dLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         mainRoot.addView(pageDotsBar, mainRoot.indexOfChild(customizeBar), dLp);
 
+        // "+ Page" chip inside customizeBar
         TextView btnAddPage = new TextView(this); btnAddPage.setId(View.generateViewId()); btnAddPage.setTag("btn_add_page"); btnAddPage.setText("+ Page");
         btnAddPage.setTypeface(null, Typeface.BOLD); btnAddPage.setBackground(makeBg(chipBgColor, dp(100), 0, 0)); btnAddPage.setTextColor(currentThemeTextColor);
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(-2, -2); pLp.setMarginStart(dp(6));
         btnAddPage.setOnClickListener(v -> addNewHomePage());
         customizeBar.addView(btnAddPage, 1, pLp);
 
+        // "Del Page" chip inside customizeBar (replaces in-page header so Edit View == Finished View)
+        btnDelPage = new TextView(this); btnDelPage.setId(View.generateViewId()); btnDelPage.setTag("btn_del_page"); btnDelPage.setText("Del Page");
+        btnDelPage.setTypeface(null, Typeface.BOLD); btnDelPage.setBackground(makeBg(Color.parseColor("#FF3B30"), dp(100), 0, 0)); btnDelPage.setTextColor(Color.WHITE);
+        btnDelPage.setVisibility(View.GONE);
+        LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(-2, -2); delLp.setMarginStart(dp(6));
+        btnDelPage.setOnClickListener(v -> deletePageIfAllowed(getCanonicalPageForDisplay(currentPage)));
+        customizeBar.addView(btnDelPage, 2, delLp);
+
         applyResponsiveChromeSizing();
         updateBottomChromeMargins();
     }
 
-    // Scales dock, top capsule & edit bar while letting XML autoSizeTextType handle card text cleanly
+    // Configures dock as horizontal bottom pill in Portrait and vertical right-side pill in Landscape
     private void applyResponsiveChromeSizing() {
-        float dens = getResources().getDisplayMetrics().density;
-        float screenWDp = getResources().getDisplayMetrics().widthPixels / dens;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float dens = dm.density;
+        float screenWDp = dm.widthPixels / dens;
         boolean land = isLandscape(), small = !land && screenWDp < 360f;
 
+        if (bottomDockWrapper != null && bottomDockWrapper.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams wLp = (FrameLayout.LayoutParams) bottomDockWrapper.getLayoutParams();
+            if (land) {
+                wLp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                wLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                wLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            } else {
+                wLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                wLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                wLp.gravity = Gravity.BOTTOM;
+            }
+            bottomDockWrapper.setLayoutParams(wLp);
+        }
+
         if (bottomDockCapsule != null) {
+            bottomDockCapsule.setOrientation(land ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            bottomDockCapsule.setWeightSum(5f);
+            if (land) bottomDockCapsule.setPadding(dp(5), dp(8), dp(5), dp(8));
+            else bottomDockCapsule.setPadding(dp(8), dp(6), dp(8), dp(6));
+
             ViewGroup.LayoutParams dLp = bottomDockCapsule.getLayoutParams();
             if (dLp != null) {
-                dLp.height = dp(land ? 48 : (small ? 58 : 66));
-                if (land) dLp.width = Math.min(dp(340), Math.round(getResources().getDisplayMetrics().widthPixels * 0.56f));
+                if (land) {
+                    dLp.width = dp(56);
+                    dLp.height = Math.min(dp(320), Math.round(dm.heightPixels * 0.84f));
+                } else {
+                    dLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                    dLp.height = dp(small ? 58 : 66);
+                }
+                if (dLp instanceof FrameLayout.LayoutParams) ((FrameLayout.LayoutParams) dLp).gravity = Gravity.CENTER;
                 bottomDockCapsule.setLayoutParams(dLp);
             }
-            int iconSz = dp(land ? 23 : (small ? 26 : 30));
+
+            FrameLayout[] dockBtns = {dockWidgets, dockGames, dockHome, dockUtilities, dockTools};
+            for (FrameLayout btn : dockBtns) {
+                if (btn == null) continue;
+                LinearLayout.LayoutParams bLp = land
+                        ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                        : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                if (land) bLp.setMargins(0, dp(3), 0, dp(3));
+                else bLp.setMargins(dp(3), 0, dp(3), 0);
+                btn.setLayoutParams(bLp);
+            }
+
+            int iconSz = dp(land ? 24 : (small ? 26 : 30));
             for (int id : new int[]{R.id.iv_dock_widgets, R.id.iv_dock_games, R.id.iv_dock_home, R.id.iv_dock_utilities, R.id.iv_dock_tools}) {
-                View iv = findViewById(id); if (iv != null && iv.getLayoutParams() != null) { iv.getLayoutParams().width = iconSz; iv.getLayoutParams().height = iconSz; iv.requestLayout(); }
+                View iv = findViewById(id);
+                if (iv != null && iv.getLayoutParams() != null) {
+                    iv.getLayoutParams().width = iconSz;
+                    iv.getLayoutParams().height = iconSz;
+                    iv.requestLayout();
+                }
             }
         }
 
@@ -387,25 +623,48 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void updatePageScrollPaddingsInPlace() {
-        boolean land = isLandscape(); float wDp = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
-        int padH = dp(land ? 20 : (wDp < 360f ? 12 : 16)), padBottom = dp(land ? 82 : (wDp < 360f ? 124 : 136)) + sysBottomInset;
-        for (int i = 0; i < pagerTrack.getChildCount(); i++) pagerTrack.getChildAt(i).setPadding(padH, dp(land ? 6 : 10), padH, padBottom);
-    }
-
     private void updateBottomChromeMargins() {
-        boolean land = isLandscape(); float wDp = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
+        boolean land = isLandscape();
+        float wDp = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
         boolean small = !land && wDp < 360f;
-        int dockPadH = dp(small ? 10 : 16);
-        bottomDockWrapper.setPadding(dockPadH, bottomDockWrapper.getPaddingTop(), dockPadH, dp(land ? 6 : 12) + sysBottomInset);
+        int landRightReserve = dp(76) + sysRightInset;
+
+        if (land) {
+            bottomDockWrapper.setPadding(0, dp(8), dp(10) + sysRightInset, dp(8));
+        } else {
+            int dockPadH = dp(small ? 10 : 16);
+            bottomDockWrapper.setPadding(dockPadH, 0, dockPadH, dp(12) + sysBottomInset);
+        }
+
         if (pageDotsBar != null && pageDotsBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pageDotsBar.getLayoutParams();
-            lp.bottomMargin = dp(land ? 58 : (small ? 76 : 84)) + sysBottomInset; pageDotsBar.setLayoutParams(lp);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.bottomMargin = dp(land ? 6 : (small ? 76 : 84)) + sysBottomInset;
+            lp.rightMargin = land ? landRightReserve : 0;
+            pageDotsBar.setLayoutParams(lp);
         }
+
         if (customizeBar != null && customizeBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) customizeBar.getLayoutParams();
-            lp.bottomMargin = dp(land ? 78 : (small ? 98 : 108)) + sysBottomInset; customizeBar.setLayoutParams(lp);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.bottomMargin = dp(land ? 28 : (small ? 98 : 108)) + sysBottomInset;
+            lp.rightMargin = land ? landRightReserve : 0;
+            customizeBar.setLayoutParams(lp);
         }
+    }
+
+    private void updateCustomizeBarState() {
+        if (btnDelPage == null) return;
+        int canonicalIdx = getCanonicalPageForDisplay(currentPage);
+        boolean canDel = isCustomizeMode && !isDisplayPageOverflow(currentPage) && homePages.size() > 1
+                && canonicalIdx >= 0 && canonicalIdx < homePages.size() && !pageHasCoreModule(canonicalIdx);
+        btnDelPage.setVisibility(canDel ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean pageHasCoreModule(int pageIdx) {
+        if (pageIdx < 0 || pageIdx >= homePages.size()) return false;
+        for (String id : homePages.get(pageIdx)) if (isCoreModule(id)) return true;
+        return false;
     }
 
     private GradientDrawable makeBg(int color, float radius, int strokeW, int strokeC) {
@@ -451,6 +710,7 @@ public class MainActivity extends AppCompatActivity {
         bDone.setBackground(makeBg(Color.parseColor("#2ECC71"), dp(100), 0, 0)); bDone.setTextColor(Color.WHITE);
         View bAddPg = customizeBar.findViewWithTag("btn_add_page");
         if (bAddPg instanceof TextView) { bAddPg.setBackground(makeBg(chipBgColor, dp(100), 0, 0)); ((TextView) bAddPg).setTextColor(currentThemeTextColor); }
+        if (btnDelPage != null) { btnDelPage.setBackground(makeBg(Color.parseColor("#FF3B30"), dp(100), 0, 0)); btnDelPage.setTextColor(Color.WHITE); }
     }
 
     // ==================== CLEAN SINGLE-FIRE RECREATE THEME SWITCH ====================
@@ -585,7 +845,7 @@ public class MainActivity extends AppCompatActivity {
         d.show();
     }
 
-    // ==================== BOTTOM DOCK (LONG-PRESS HOME ONLY FOR EDIT) ====================
+    // ==================== DOCK (LONG-PRESS HOME FOR EDIT MODE) ====================
     private void setupBottomDock() {
         updateDockVisuals();
         dockWidgets.setOnClickListener(v -> openDockGallery(dockWidgets, WidgetGalleryActivity.class));
@@ -595,7 +855,6 @@ public class MainActivity extends AppCompatActivity {
         dockHome.setOnClickListener(v -> {
             if (isCustomizeMode) setCustomizeMode(false);
             else if (currentPage != 0) scrollToPage(0, true);
-            else if (pagerTrack.getChildCount() > 0 && pagerTrack.getChildAt(0) instanceof ScrollView) ((ScrollView) pagerTrack.getChildAt(0)).smoothScrollTo(0, 0);
         });
         dockHome.setOnLongClickListener(v -> { v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); setCustomizeMode(!isCustomizeMode); return true; });
     }
@@ -607,7 +866,7 @@ public class MainActivity extends AppCompatActivity {
         if (ivDockHome != null) ivDockHome.setColorFilter(isCustomizeMode ? Color.WHITE : (themeState == 0 ? Color.parseColor("#222222") : Color.WHITE), PorterDuff.Mode.SRC_IN);
     }
 
-    // ==================== MULTI-PAGE ADAPTIVE FLEX HOME ====================
+    // ==================== NON-SCROLLING MULTI-PAGE ADAPTIVE HOME ====================
     private boolean isCoreModule(String id) { return MOD_TOP_PILL.equals(id) || MOD_RAM.equals(id) || MOD_STORAGE.equals(id) || MOD_BATTERY.equals(id); }
 
     private void setupCustomizeBar() {
@@ -618,7 +877,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void initMultiPageHome() {
         loadHomePages();
-        currentPage = Math.max(0, Math.min(prefs.getInt(PREF_LAST_PAGE, 0), homePages.size() - 1));
+        pendingCanonicalPage = Math.max(0, Math.min(prefs.getInt(PREF_LAST_PAGE, 0), homePages.size() - 1));
         rebuildAllPages();
         View oldScroll = findViewById(R.id.home_scroll_view); if (oldScroll != null) oldScroll.setVisibility(View.GONE);
         if (homeStagingContainer != null) homeStagingContainer.setVisibility(View.GONE);
@@ -640,16 +899,18 @@ public class MainActivity extends AppCompatActivity {
                     else if (id.startsWith(MOD_HW_PREFIX)) {
                         HostedWidgetToken tok = HostedWidgetToken.parse(id);
                         if (tok != null) {
-                            if (appWidgetManager.getAppWidgetInfo(tok.appWidgetId) != null) {
+                            AppWidgetProviderInfo info = null;
+                            try { info = appWidgetManager.getAppWidgetInfo(tok.appWidgetId); } catch (Throwable ignored) {}
+                            if (info != null) {
                                 if (migratingV4) page.add(new HostedWidgetToken(tok.appWidgetId, tok.providerCls, Math.max(2, Math.min(8, tok.wUnits * 2)), Math.max(2, Math.min(8, tok.hUnits * 2))).encode());
                                 else page.add(id);
-                            } else try { appWidgetHost.deleteAppWidgetId(tok.appWidgetId); } catch (Exception ignored) {}
+                            } else safeDeleteAppWidgetId(tok.appWidgetId);
                         }
                     }
                 }
                 homePages.add(page);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
 
         if (homePages.isEmpty()) homePages.add(new ArrayList<>());
         ensureCoreModulesPresent();
@@ -675,7 +936,8 @@ public class MainActivity extends AppCompatActivity {
             }
             pagesArr.put(arr);
         }
-        prefs.edit().putString(PREF_HOME_PAGES, pagesArr.toString()).putString(PREF_IN_APP_IDS, inAppIds.toString()).putInt(PREF_LAST_PAGE, currentPage).apply();
+        prefs.edit().putString(PREF_HOME_PAGES, pagesArr.toString()).putString(PREF_IN_APP_IDS, inAppIds.toString())
+                .putInt(PREF_LAST_PAGE, getCanonicalPageForDisplay(currentPage)).apply();
     }
 
     private int[] findModuleLocation(String modId) {
@@ -683,38 +945,69 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
+    private int getCanonicalPageForDisplay(int displayIdx) {
+        if (displayIdx >= 0 && displayIdx < displayCanonicalMap.size()) return displayCanonicalMap.get(displayIdx);
+        return Math.max(0, Math.min(displayIdx, homePages.size() - 1));
+    }
+
+    private boolean isDisplayPageOverflow(int displayIdx) {
+        return displayIdx >= 0 && displayIdx < displayOverflowFlags.size() && displayOverflowFlags.get(displayIdx);
+    }
+
+    private int getFirstDisplayPageForCanonical(int canonicalIdx) {
+        for (int i = 0; i < displayCanonicalMap.size(); i++) {
+            if (displayCanonicalMap.get(i) == canonicalIdx) return i;
+        }
+        return Math.max(0, Math.min(canonicalIdx, displayPages.size() - 1));
+    }
+
+    private int findWidgetDisplayPage(int appWidgetId) {
+        for (int p = 0; p < displayPages.size(); p++) {
+            for (String id : displayPages.get(p)) {
+                HostedWidgetToken t = HostedWidgetToken.parse(id);
+                if (t != null && t.appWidgetId == appWidgetId) return p;
+            }
+        }
+        return -1;
+    }
+
     private void resetHomePagesToDefault() {
         for (List<String> pg : homePages) for (String id : pg) if (id.startsWith(MOD_HW_PREFIX)) {
             HostedWidgetToken t = HostedWidgetToken.parse(id);
-            if (t != null) { hostViewCache.remove(t.appWidgetId); try { appWidgetHost.deleteAppWidgetId(t.appWidgetId); } catch (Exception ignored) {} }
+            if (t != null) { hostViewCache.remove(t.appWidgetId); safeDeleteAppWidgetId(t.appWidgetId); }
         }
         homePages.clear();
         homePages.add(new ArrayList<>(Arrays.asList(MOD_TOP_PILL, MOD_RAM, MOD_STORAGE, MOD_BATTERY)));
-        currentPage = 0; saveHomePages(); stopInAppOnlyWidgetServices(); scheduleRebuild(); homePager.post(() -> scrollToPage(0, false));
+        currentPage = 0; pendingCanonicalPage = 0;
+        saveHomePages(); stopInAppOnlyWidgetServices(); scheduleRebuild(); homePager.post(() -> scrollToPage(0, false));
     }
 
     private void addNewHomePage() {
-        if (homePages.size() >= 8) { Toast.makeText(this, "Maximum 8 pages reached", Toast.LENGTH_SHORT).show(); return; }
-        homePages.add(new ArrayList<>()); currentPage = homePages.size() - 1;
-        saveHomePages(); scheduleRebuild(); homePager.post(() -> scrollToPage(currentPage, true));
+        if (homePages.size() >= MAX_HOME_PAGES) { Toast.makeText(this, "Maximum " + MAX_HOME_PAGES + " pages reached", Toast.LENGTH_SHORT).show(); return; }
+        homePages.add(new ArrayList<>());
+        pendingCanonicalPage = homePages.size() - 1;
+        saveHomePages(); rebuildAllPages();
+        homePager.post(() -> scrollToPage(currentPage, true));
     }
 
-    private void deletePageIfAllowed(int pageIdx) {
-        if (homePages.size() <= 1 || pageIdx < 0 || pageIdx >= homePages.size()) return;
-        for (String id : homePages.get(pageIdx)) if (isCoreModule(id)) { Toast.makeText(this, "Drag core cards off this page before deleting it", Toast.LENGTH_SHORT).show(); return; }
-        for (String id : homePages.get(pageIdx)) if (id.startsWith(MOD_HW_PREFIX)) {
+    private void deletePageIfAllowed(int canonicalPageIdx) {
+        if (homePages.size() <= 1 || canonicalPageIdx < 0 || canonicalPageIdx >= homePages.size()) return;
+        if (pageHasCoreModule(canonicalPageIdx)) { Toast.makeText(this, "Drag core cards off this page before deleting it", Toast.LENGTH_SHORT).show(); return; }
+        for (String id : homePages.get(canonicalPageIdx)) if (id.startsWith(MOD_HW_PREFIX)) {
             HostedWidgetToken t = HostedWidgetToken.parse(id);
-            if (t != null) { hostViewCache.remove(t.appWidgetId); try { appWidgetHost.deleteAppWidgetId(t.appWidgetId); } catch (Exception ignored) {} }
+            if (t != null) { hostViewCache.remove(t.appWidgetId); safeDeleteAppWidgetId(t.appWidgetId); }
         }
-        homePages.remove(pageIdx); if (currentPage >= homePages.size()) currentPage = homePages.size() - 1;
-        saveHomePages(); stopInAppOnlyWidgetServices(); scheduleRebuild(); homePager.post(() -> scrollToPage(currentPage, true));
+        homePages.remove(canonicalPageIdx);
+        pendingCanonicalPage = Math.max(0, Math.min(canonicalPageIdx, homePages.size() - 1));
+        saveHomePages(); stopInAppOnlyWidgetServices(); rebuildAllPages();
+        homePager.post(() -> scrollToPage(currentPage, true));
     }
 
     private void setCustomizeMode(boolean enabled) {
         if (isCustomizeMode == enabled) return;
         isCustomizeMode = enabled; isResizingWidget = false;
         customizeBar.setVisibility(enabled ? View.VISIBLE : View.GONE);
-        updateDockVisuals(); scheduleRebuild();
+        updateDockVisuals(); updateCustomizeBarState(); scheduleRebuild();
     }
 
     private void scheduleRebuild() {
@@ -725,14 +1018,190 @@ public class MainActivity extends AppCompatActivity {
 
     private void detachFromParent(View v) { if (v != null && v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v); }
 
-    private int computeRamCardHeightPx(boolean land) {
-        int sh = getResources().getDisplayMetrics().heightPixels;
-        if (land) {
-            // Sized so Top Pill + RAM/Storage/Battery row fit 100% cleanly above bottom dock
-            int usable = Math.max(dp(180), sh - dp(148) - sysBottomInset);
-            return clamp(dp(136), Math.round(usable * 0.72f), dp(172));
+    // ==================== PAGE METRICS & NON-SCROLLING OVERFLOW ENGINE ====================
+    private static class PageMetrics {
+        int pageW, pageH, padLeft, padTop, padRight, padBottom, contentW, usableH, gap, ramH, maxWUnits, maxHUnits;
+        int topPillH, storageH, batteryH;
+        float unitW, unitH;
+        boolean land;
+    }
+
+    private PageMetrics computePageMetrics() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        PageMetrics m = new PageMetrics();
+        m.land = isLandscape();
+        m.pageW = pagerWidth > 0 ? pagerWidth : dm.widthPixels;
+        m.pageH = pagerHeight > 0 ? pagerHeight : Math.max(dp(300), dm.heightPixels - dp(48) - sysBottomInset);
+        float screenWDp = m.pageW / dm.density;
+        boolean small = !m.land && screenWDp < 360f;
+
+        if (m.land) {
+            m.padLeft = dp(16) + sysLeftInset;
+            m.padRight = dp(76) + sysRightInset; // Reserves space for vertical right-side dock
+            m.padTop = dp(8);
+            m.padBottom = dp(26) + sysBottomInset; // Just page dots bar at bottom
+        } else {
+            int padH = dp(small ? 12 : 16);
+            m.padLeft = padH;
+            m.padRight = padH;
+            m.padTop = dp(10);
+            m.padBottom = dp(small ? 90 : 100) + sysBottomInset; // Bottom dock + page dots
         }
-        return clamp(dp(156), Math.round(sh * 0.22f), dp(196));
+
+        m.contentW = Math.max(dp(200), m.pageW - m.padLeft - m.padRight);
+        m.usableH = Math.max(dp(180), m.pageH - m.padTop - m.padBottom);
+        m.gap = dp(small ? 8 : 10);
+
+        // Measure actual core module intrinsic heights so overflow math is exact
+        m.topPillH = measureCoreHeight(headerLayoutView, m.contentW, dp(m.land ? 50 : 74));
+
+        if (m.land) {
+            int availForDash = Math.max(dp(120), m.usableH - m.topPillH - m.gap - dp(4));
+            m.ramH = clamp(dp(122), Math.round(availForDash * 0.88f), dp(176));
+        } else {
+            m.ramH = clamp(dp(150), Math.round(m.pageH * 0.22f), dp(192));
+        }
+
+        int cardBaseW = resolveFlexBaseWidth(m.land ? 0.27f : 0.5f, dp(m.land ? 142 : 138), m.land ? dp(340) : 0, 0, m.contentW, m.gap);
+        m.storageH = measureCoreHeight(storageCardView, cardBaseW, dp(116));
+        m.batteryH = measureCoreHeight(batteryCardView, cardBaseW, dp(116));
+
+        // Square widget grid units capped to usable page height so widgets never overflow vertically
+        if (m.land) {
+            float sq = Math.max(dp(28), Math.min(dp(44), (m.usableH + m.gap) / 6.0f));
+            m.unitW = sq; m.unitH = sq;
+            m.maxWUnits = Math.max(6, (int) Math.floor((m.contentW + m.gap) / sq));
+            m.maxHUnits = Math.max(2, Math.min(10, (int) Math.floor((m.usableH + m.gap) / sq)));
+        } else {
+            m.maxWUnits = 8;
+            m.unitW = (m.contentW + m.gap) / (float) m.maxWUnits;
+            m.unitH = m.unitW;
+            m.maxHUnits = Math.max(2, Math.min(12, (int) Math.floor((m.usableH + m.gap) / m.unitH)));
+        }
+        return m;
+    }
+
+    private int measureCoreHeight(View v, int targetW, int fallbackPx) {
+        if (v == null) return fallbackPx;
+        try {
+            v.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, targetW), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int h = v.getMeasuredHeight();
+            return h > dp(20) ? h : fallbackPx;
+        } catch (Throwable ignored) {
+            return fallbackPx;
+        }
+    }
+
+    private int resolveFlexBaseWidth(float basis, int minW, int maxW, int explicitW, int availW, int hGap) {
+        if (explicitW > 0) return Math.min(availW, explicitW);
+        if (basis >= 0.98f) return availW;
+        int w = Math.round((availW + hGap) * basis) - hGap;
+        if (minW > 0 && w < minW) {
+            if (availW < minW * 2 + hGap) return availW;
+            w = minW;
+        }
+        if (maxW > 0) w = Math.min(maxW, w);
+        return Math.max(1, Math.min(availW, w));
+    }
+
+    // Mirrors FlexWrapLayout row wrapping to calculate the exact total pixel height of a page
+    private int estimatePageHeightPx(List<String> mods, PageMetrics m) {
+        if (mods == null || mods.isEmpty()) return 0;
+        int curY = 0, rowUsedW = 0, rowH = 0, visibleInRow = 0;
+
+        for (String id : mods) {
+            int itemW, itemH;
+            if (MOD_TOP_PILL.equals(id)) {
+                itemW = m.contentW;
+                itemH = m.topPillH;
+            } else if (MOD_RAM.equals(id)) {
+                itemW = resolveFlexBaseWidth(m.land ? 0.46f : 1f, dp(m.land ? 220 : 248), 0, 0, m.contentW, m.gap);
+                itemH = m.ramH;
+            } else if (MOD_STORAGE.equals(id)) {
+                itemW = resolveFlexBaseWidth(m.land ? 0.27f : 0.5f, dp(m.land ? 142 : 138), m.land ? dp(340) : 0, 0, m.contentW, m.gap);
+                itemH = m.storageH;
+            } else if (MOD_BATTERY.equals(id)) {
+                itemW = resolveFlexBaseWidth(m.land ? 0.27f : 0.5f, dp(m.land ? 142 : 138), m.land ? dp(340) : 0, 0, m.contentW, m.gap);
+                itemH = m.batteryH;
+            } else if (id.startsWith(MOD_HW_PREFIX)) {
+                HostedWidgetToken tok = HostedWidgetToken.parse(id);
+                if (tok == null) continue;
+                int wu = Math.max(2, Math.min(m.maxWUnits, tok.wUnits));
+                int hu = Math.max(2, Math.min(m.maxHUnits, tok.hUnits));
+                itemW = Math.min(m.contentW, Math.max(dp(64), Math.round(wu * m.unitW) - m.gap));
+                itemH = Math.max(dp(64), Math.round(hu * m.unitH) - m.gap);
+            } else {
+                continue;
+            }
+
+            int need = itemW + (visibleInRow > 0 ? m.gap : 0);
+            if (visibleInRow > 0 && rowUsedW + need > m.contentW + 2) {
+                curY += rowH + m.gap;
+                rowUsedW = itemW;
+                rowH = itemH;
+                visibleInRow = 1;
+            } else {
+                rowUsedW += need;
+                rowH = Math.max(rowH, itemH);
+                visibleInRow++;
+            }
+        }
+        return curY + rowH;
+    }
+
+    // Builds temporary non-scrolling viewport pages without mutating canonical homePages.
+    // Rotating to landscape spills overflowing items onto extra display pages, and rotating
+    // back to portrait restores every widget to its exact original saved page and position.
+    private void computeDisplayPages(PageMetrics m) {
+        displayPages.clear();
+        displayCanonicalMap.clear();
+        displayOverflowFlags.clear();
+
+        boolean enforceFit = (pagerHeight > 0 && m.usableH > dp(180));
+
+        for (int p = 0; p < homePages.size(); p++) {
+            List<String> canonical = homePages.get(p);
+            if (canonical.isEmpty() || !enforceFit) {
+                displayPages.add(new ArrayList<>(canonical));
+                displayCanonicalMap.add(p);
+                displayOverflowFlags.add(false);
+                continue;
+            }
+
+            List<String> chunk = new ArrayList<>();
+            boolean isOverflowChunk = false;
+            for (int i = 0; i < canonical.size(); i++) {
+                String modId = canonical.get(i);
+                if (chunk.isEmpty()) {
+                    chunk.add(modId);
+                } else {
+                    List<String> trial = new ArrayList<>(chunk);
+                    trial.add(modId);
+                    if (estimatePageHeightPx(trial, m) <= m.usableH + dp(2)) {
+                        chunk.add(modId);
+                    } else {
+                        displayPages.add(chunk);
+                        displayCanonicalMap.add(p);
+                        displayOverflowFlags.add(isOverflowChunk);
+                        chunk = new ArrayList<>();
+                        chunk.add(modId);
+                        isOverflowChunk = true;
+                    }
+                }
+            }
+            if (!chunk.isEmpty()) {
+                displayPages.add(chunk);
+                displayCanonicalMap.add(p);
+                displayOverflowFlags.add(isOverflowChunk);
+            }
+        }
+
+        if (displayPages.isEmpty()) {
+            displayPages.add(new ArrayList<>());
+            displayCanonicalMap.add(0);
+            displayOverflowFlags.add(false);
+        }
     }
 
     private void rebuildAllPages() {
@@ -743,41 +1212,32 @@ public class MainActivity extends AppCompatActivity {
             for (int k = 0; k < hostViewCache.size(); k++) detachFromParent(hostViewCache.valueAt(k));
             pagerTrack.removeAllViews();
 
-            int pW = pagerWidth > 0 ? pagerWidth : getResources().getDisplayMetrics().widthPixels;
-            int sh = getResources().getDisplayMetrics().heightPixels;
-            lastBuiltPagerWidth = pW;
-            boolean land = isLandscape();
-            float dens = getResources().getDisplayMetrics().density, screenWDp = pW / dens;
-            int padH = dp(land ? 20 : (screenWDp < 360f ? 12 : 16));
-            int padBottom = dp(land ? 82 : (screenWDp < 360f ? 124 : 136)) + sysBottomInset;
-            int contentW = Math.max(dp(220), pW - 2 * padH);
-            int gap = dp(screenWDp < 360f ? 8 : 10);
-            int ramH = computeRamCardHeightPx(land);
+            PageMetrics m = computePageMetrics();
+            lastBuiltPagerWidth = m.pageW;
+            lastBuiltPagerHeight = m.pageH;
 
-            // SQUARE base widget unit in BOTH Portrait and Landscape so live widgets NEVER distort!
-            float unitW, unitH; int maxWUnits, maxHUnits;
-            if (land) {
-                int usableH = Math.max(dp(180), sh - dp(104) - sysBottomInset);
-                float sq = Math.max(dp(28), Math.min(dp(42), usableH / 6.2f));
-                unitW = sq; unitH = sq;
-                maxWUnits = Math.max(8, (int) Math.floor((contentW + gap) / sq));
-                maxHUnits = Math.max(6, Math.min(10, Math.round(usableH / sq)));
-            } else {
-                maxWUnits = 8; maxHUnits = 10;
-                unitW = (contentW + gap) / (float) maxWUnits;
-                unitH = unitW;
+            // Compute non-scrolling display pages without modifying saved canonical homePages
+            computeDisplayPages(m);
+            if (pendingCanonicalPage >= 0) {
+                currentPage = getFirstDisplayPageForCanonical(pendingCanonicalPage);
+                pendingCanonicalPage = -1;
             }
+            if (currentPage >= displayPages.size()) currentPage = Math.max(0, displayPages.size() - 1);
 
-            for (int p = 0; p < homePages.size(); p++) {
-                final int pageIdx = p;
-                ScrollView pageScroll = new ScrollView(this);
-                pageScroll.setVerticalScrollBarEnabled(false); pageScroll.setClipToPadding(false);
-                pageScroll.setFillViewport(false);
-                pageScroll.setPadding(padH, dp(land ? 6 : 10), padH, padBottom);
+            for (int p = 0; p < displayPages.size(); p++) {
+                final int displayPageIdx = p;
 
-                LinearLayout pageCol = new LinearLayout(this); pageCol.setOrientation(LinearLayout.VERTICAL);
-                pageCol.setClipChildren(false); pageCol.setClipToPadding(false);
-                List<String> mods = homePages.get(p);
+                // Non-scrolling fixed-height page container
+                FrameLayout pageViewport = new FrameLayout(this);
+                pageViewport.setClipChildren(false);
+                pageViewport.setClipToPadding(false);
+                pageViewport.setPadding(m.padLeft, m.padTop, m.padRight, m.padBottom);
+
+                LinearLayout pageCol = new LinearLayout(this);
+                pageCol.setOrientation(LinearLayout.VERTICAL);
+                pageCol.setClipChildren(false);
+                pageCol.setClipToPadding(false);
+                List<String> mods = displayPages.get(p);
 
                 if (isCustomizeMode) {
                     pageCol.setOnDragListener((v, ev) -> {
@@ -785,24 +1245,16 @@ public class MainActivity extends AppCompatActivity {
                         if (ev.getAction() == DragEvent.ACTION_DROP && ev.getLocalState() instanceof String) {
                             String dragged = (String) ev.getLocalState();
                             int[] src = findModuleLocation(dragged);
-                            if (src != null && src[0] != pageIdx) {
-                                homePages.get(src[0]).remove(src[1]); homePages.get(pageIdx).add(dragged);
+                            int targetCanonical = getCanonicalPageForDisplay(displayPageIdx);
+                            if (src != null && targetCanonical >= 0 && targetCanonical < homePages.size() && src[0] != targetCanonical) {
+                                homePages.get(src[0]).remove(src[1]);
+                                homePages.get(targetCanonical).add(dragged);
                                 saveHomePages(); scheduleRebuild();
                             }
                             return true;
                         }
                         return true;
                     });
-                }
-
-                if (isCustomizeMode && homePages.size() > 1) {
-                    LinearLayout pgHdr = new LinearLayout(this); pgHdr.setOrientation(LinearLayout.HORIZONTAL); pgHdr.setGravity(Gravity.CENTER_VERTICAL); pgHdr.setPadding(dp(4), 0, dp(4), dp(6));
-                    TextView pgLbl = new TextView(this); pgLbl.setText("Page " + (p + 1) + " of " + homePages.size());
-                    pgLbl.setTextSize(12f); pgLbl.setTypeface(null, Typeface.BOLD); pgLbl.setTextColor(secondaryTextColor);
-                    pgLbl.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f)); pgHdr.addView(pgLbl);
-                    boolean hasCore = false; for (String id : mods) if (isCoreModule(id)) { hasCore = true; break; }
-                    if (!hasCore) pgHdr.addView(createEditChip("Del Page", Color.parseColor("#FF3B30"), Color.WHITE, v -> deletePageIfAllowed(pageIdx)));
-                    pageCol.addView(pgHdr, new LinearLayout.LayoutParams(-1, -2));
                 }
 
                 if (mods.isEmpty()) {
@@ -818,42 +1270,46 @@ public class MainActivity extends AppCompatActivity {
                     }
                     LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(-1, -2); eLp.topMargin = dp(16); pageCol.addView(emptyBox, eLp);
                 } else {
-                    FlexWrapLayout flex = new FlexWrapLayout(this, gap, gap);
+                    FlexWrapLayout flex = new FlexWrapLayout(this, m.gap, m.gap);
                     flex.setClipChildren(false); flex.setClipToPadding(false);
 
+                    // EXACT same FlexParams in both Edit Mode and Finished Mode so geometry never shifts
                     for (int i = 0; i < mods.size(); i++) {
                         String id = mods.get(i);
                         if (MOD_TOP_PILL.equals(id)) {
-                            View v = buildCoreModuleWrapper(p, id, -2);
+                            View v = buildCoreModuleWrapper(id, -2);
                             flex.addView(v, new FlexWrapLayout.FlexParams(1f, 0, 0, -2, 0f, false));
                         } else if (MOD_RAM.equals(id)) {
-                            View v = buildCoreModuleWrapper(p, id, ramH);
-                            float basis = land ? 0.48f : 1f;
-                            flex.addView(v, new FlexWrapLayout.FlexParams(basis, dp(248), 0, isCustomizeMode ? -2 : ramH, land ? 1.2f : 0f, false));
+                            View v = buildCoreModuleWrapper(id, m.ramH);
+                            float basis = m.land ? 0.46f : 1f;
+                            flex.addView(v, new FlexWrapLayout.FlexParams(basis, dp(m.land ? 220 : 248), 0, m.ramH, m.land ? 1.2f : 0f, false));
                         } else if (MOD_STORAGE.equals(id) || MOD_BATTERY.equals(id)) {
-                            View v = buildCoreModuleWrapper(p, id, -2);
-                            float basis = land ? 0.26f : 0.5f;
-                            int minW = dp(land ? 156 : 138);
-                            flex.addView(v, new FlexWrapLayout.FlexParams(basis, minW, land ? dp(360) : 0, -2, 1f, true));
+                            View v = buildCoreModuleWrapper(id, -2);
+                            float basis = m.land ? 0.27f : 0.5f;
+                            int minW = dp(m.land ? 142 : 138);
+                            flex.addView(v, new FlexWrapLayout.FlexParams(basis, minW, m.land ? dp(340) : 0, -2, 1f, true));
                         } else if (id.startsWith(MOD_HW_PREFIX)) {
                             HostedWidgetToken tok = HostedWidgetToken.parse(id);
                             if (tok == null) continue;
-                            int wu = Math.max(2, Math.min(maxWUnits, tok.wUnits)), hu = Math.max(2, Math.min(maxHUnits, tok.hUnits));
-                            int wPx = Math.max(dp(64), Math.round(wu * unitW) - gap);
-                            int hPx = Math.max(dp(64), Math.round(hu * unitH) - gap);
-                            View v = buildHostedWidgetWrapper(p, id, i, tok, wPx, hPx, unitW, unitH, maxWUnits, maxHUnits, gap);
-                            FlexWrapLayout.FlexParams fp = new FlexWrapLayout.FlexParams(0f, dp(64), 0, isCustomizeMode ? -2 : hPx, 0f, false);
-                            fp.explicitWidthPx = wPx; // Locks exact aspect ratio on every screen size
+                            int wu = Math.max(2, Math.min(m.maxWUnits, tok.wUnits));
+                            int hu = Math.max(2, Math.min(m.maxHUnits, tok.hUnits));
+                            int wPx = Math.max(dp(64), Math.round(wu * m.unitW) - m.gap);
+                            int hPx = Math.max(dp(64), Math.round(hu * m.unitH) - m.gap);
+                            View v = buildHostedWidgetWrapper(id, tok, wPx, hPx, m);
+                            FlexWrapLayout.FlexParams fp = new FlexWrapLayout.FlexParams(0f, dp(64), 0, hPx, 0f, false);
+                            fp.explicitWidthPx = wPx;
                             flex.addView(v, fp);
                         }
                     }
                     pageCol.addView(flex, new LinearLayout.LayoutParams(-1, -2));
                 }
 
-                pageScroll.addView(pageCol, new FrameLayout.LayoutParams(-1, -2));
-                pagerTrack.addView(pageScroll, new LinearLayout.LayoutParams(pW, -1));
+                pageViewport.addView(pageCol, new FrameLayout.LayoutParams(-1, -1));
+                pagerTrack.addView(pageViewport, new LinearLayout.LayoutParams(m.pageW, -1));
             }
             rebuildPageDots();
+            updateCustomizeBarState();
+            homePager.post(() -> homePager.scrollTo(currentPage * m.pageW, 0));
             if (ramCardView != null) { ramCardView.setVisibility(View.VISIBLE); ramCardView.setAlpha(1f); }
             if (ramGraphView != null) { ramGraphView.setVisibility(View.VISIBLE); ramGraphView.invalidate(); }
         } finally {
@@ -904,7 +1360,6 @@ public class MainActivity extends AppCompatActivity {
                 int rowEnd = i;
                 int extraW = Math.max(0, availW - rowUsedW);
 
-                // Distribute leftover row space to flexGrow items (dashboard cards expand cleanly, widgets keep exact ratio)
                 int rowH = 0;
                 for (int k = rowStart; k < rowEnd; k++) {
                     View ch = getChildAt(k); if (ch.getVisibility() == GONE) continue;
@@ -920,7 +1375,6 @@ public class MainActivity extends AppCompatActivity {
                     rowH = Math.max(rowH, ch.getMeasuredHeight());
                 }
 
-                // Equalize height of fluid row peers (e.g. Storage & Battery align cleanly with RAM)
                 if (visibleInRow > 1 && rowH > 0) {
                     for (int k = rowStart; k < rowEnd; k++) {
                         View ch = getChildAt(k); if (ch.getVisibility() == GONE) continue;
@@ -961,62 +1415,135 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // ==================== LIVE HOSTED WIDGET (DRAG + CRASH-SAFE LIVE RESIZE) ====================
-    private View buildHostedWidgetWrapper(int pageIdx, String modId, int index, HostedWidgetToken tok, int wPx, int hPx, float unitW, float unitH, int maxWU, int maxHU, int gap) {
+    // ==================== OVERLAY-ONLY EDIT WRAPPERS (PIXEL-IDENTICAL TO FINISHED VIEW) ====================
+    private View buildHostedWidgetWrapper(String modId, HostedWidgetToken tok, int wPx, int hPx, PageMetrics m) {
         View liveWidget = buildLiveHostedWidgetBox(tok, wPx, hPx);
         if (!isCustomizeMode) return liveWidget;
 
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(4), dp(4), dp(4), dp(4));
-        box.setClipChildren(false); box.setClipToPadding(false);
-        GradientDrawable outline = new GradientDrawable(); outline.setCornerRadius(dp(20)); outline.setColor(Color.TRANSPARENT); outline.setStroke(dp(1), accentColor, dp(6), dp(4));
-        box.setBackground(outline);
+        // Zero-padding FrameLayout overlay keeps exact same wPx x hPx bounds as Finished Mode
+        FrameLayout box = new FrameLayout(this);
+        box.setClipChildren(false);
+        box.setClipToPadding(false);
 
-        LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setGravity(Gravity.CENTER_VERTICAL); bar.setPadding(dp(2), dp(1), dp(2), dp(5));
-        TextView drag = new TextView(this); drag.setText("≡"); drag.setTextSize(14f); drag.setTypeface(null, Typeface.BOLD); drag.setTextColor(accentColor); drag.setPadding(dp(2), 0, dp(4), 0);
-        TextView lbl = new TextView(this); lbl.setText(getModuleDisplayName(modId)); lbl.setTextSize(10.5f); lbl.setTypeface(null, Typeface.BOLD);
-        lbl.setTextColor(currentThemeTextColor); lbl.setMaxLines(1); lbl.setEllipsize(TextUtils.TruncateAt.END);
-        lbl.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-        bar.addView(drag); bar.addView(lbl);
-        bar.addView(createEditChip("✕", Color.parseColor("#FF3B30"), Color.WHITE, v -> removeModule(pageIdx, index)));
-        box.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-
-        FrameLayout frame = new FrameLayout(this); frame.setClipChildren(false); frame.setClipToPadding(false);
-        FrameLayout shield = new FrameLayout(this) { @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return isCustomizeMode; } };
+        FrameLayout shield = new FrameLayout(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return isCustomizeMode; }
+        };
         shield.addView(liveWidget, new FrameLayout.LayoutParams(-1, -1));
-        frame.addView(shield, new FrameLayout.LayoutParams(-1, -1));
+        box.addView(shield, new FrameLayout.LayoutParams(-1, -1));
 
+        // Dashed outline drawn cleanly on top without shifting widget geometry
+        GradientDrawable outline = new GradientDrawable();
+        outline.setCornerRadius(dp(20));
+        outline.setColor(Color.TRANSPARENT);
+        outline.setStroke(dp(1), accentColor, dp(6), dp(4));
+        View borderOverlay = new View(this);
+        borderOverlay.setBackground(outline);
+        borderOverlay.setClickable(false);
+        borderOverlay.setFocusable(false);
+        box.addView(borderOverlay, new FrameLayout.LayoutParams(-1, -1));
+
+        // Floating drag grip badge (top-start)
+        TextView dragBadge = makeOverlayDragBadge();
+        FrameLayout.LayoutParams dgLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        dgLp.setMargins(dp(5), dp(5), 0, 0);
+        box.addView(dragBadge, dgLp);
+
+        // Floating delete chip (top-end)
+        TextView delBtn = createEditChip("✕", Color.parseColor("#FF3B30"), Color.WHITE, v -> removeModule(modId));
+        FrameLayout.LayoutParams delLp = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END);
+        delLp.setMargins(0, dp(5), dp(5), 0);
+        delBtn.setPadding(0, 0, 0, 0);
+        box.addView(delBtn, delLp);
+
+        // Live resize dimension badge (shown only during active resize)
         TextView sizeBadge = new TextView(this);
         sizeBadge.setText(formatCells(tok.wUnits) + " × " + formatCells(tok.hUnits));
         sizeBadge.setTextSize(10f); sizeBadge.setTypeface(null, Typeface.BOLD); sizeBadge.setTextColor(Color.WHITE);
         sizeBadge.setPadding(dp(8), dp(3), dp(8), dp(3)); sizeBadge.setBackground(makeBg(Color.argb(210, 20, 20, 28), dp(100), dp(1), accentColor));
         sizeBadge.setVisibility(View.GONE);
-        frame.addView(sizeBadge, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        box.addView(sizeBadge, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
+        // Resize handles overlaid on right edge, bottom edge, and bottom-right corner
         View rightHandle = makeHandlePill(accentColor);
         FrameLayout rightTouch = new FrameLayout(this); rightTouch.addView(rightHandle, new FrameLayout.LayoutParams(dp(6), dp(28), Gravity.END | Gravity.CENTER_VERTICAL));
-        frame.addView(rightTouch, new FrameLayout.LayoutParams(dp(26), dp(48), Gravity.END | Gravity.CENTER_VERTICAL));
+        box.addView(rightTouch, new FrameLayout.LayoutParams(dp(26), dp(48), Gravity.END | Gravity.CENTER_VERTICAL));
 
         View bottomHandle = makeHandlePill(accentColor);
         FrameLayout bottomTouch = new FrameLayout(this); bottomTouch.addView(bottomHandle, new FrameLayout.LayoutParams(dp(28), dp(6), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
-        frame.addView(bottomTouch, new FrameLayout.LayoutParams(dp(48), dp(26), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        box.addView(bottomTouch, new FrameLayout.LayoutParams(dp(48), dp(26), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
         TextView cornerHandle = new TextView(this); cornerHandle.setText("⤢"); cornerHandle.setTextSize(12f); cornerHandle.setTextColor(Color.WHITE);
         cornerHandle.setTypeface(null, Typeface.BOLD); cornerHandle.setGravity(Gravity.CENTER);
         cornerHandle.setBackground(makeBg(accentColor, -1f, dp(1), Color.WHITE));
-        frame.addView(cornerHandle, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM | Gravity.END));
+        box.addView(cornerHandle, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM | Gravity.END));
 
-        box.addView(frame, new LinearLayout.LayoutParams(-1, Math.max(dp(64), hPx)));
-
-        attachResizeTouch(rightTouch, box, frame, sizeBadge, pageIdx, tok, 1, unitW, unitH, maxWU, maxHU, gap);
-        attachResizeTouch(bottomTouch, box, frame, sizeBadge, pageIdx, tok, 2, unitW, unitH, maxWU, maxHU, gap);
-        attachResizeTouch(cornerHandle, box, frame, sizeBadge, pageIdx, tok, 3, unitW, unitH, maxWU, maxHU, gap);
-        attachEditDrag(box, bar, modId, outline);
+        attachResizeTouch(rightTouch, box, sizeBadge, tok, 1, m);
+        attachResizeTouch(bottomTouch, box, sizeBadge, tok, 2, m);
+        attachResizeTouch(cornerHandle, box, sizeBadge, tok, 3, m);
+        attachEditDrag(box, shield, borderOverlay, modId, outline);
         return box;
+    }
+
+    private View buildCoreModuleWrapper(String modId, int contentHeightPx) {
+        View content = resolveCoreContentView(modId);
+        if (content == null) return new View(this);
+        if (!isCustomizeMode) return content;
+
+        // Zero-padding FrameLayout overlay preserves EXACT position, width & height of Finished Mode
+        FrameLayout box = new FrameLayout(this);
+        box.setClipChildren(false);
+        box.setClipToPadding(false);
+
+        int childH = MOD_TOP_PILL.equals(modId) ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT;
+        box.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, childH));
+
+        GradientDrawable outline = new GradientDrawable();
+        outline.setCornerRadius(dp(24));
+        outline.setColor(Color.TRANSPARENT);
+        outline.setStroke(dp(1), accentColor, dp(6), dp(4));
+        View borderOverlay = new View(this);
+        borderOverlay.setBackground(outline);
+        borderOverlay.setClickable(false);
+        borderOverlay.setFocusable(false);
+        box.addView(borderOverlay, new FrameLayout.LayoutParams(-1, -1));
+
+        // Transparent touch shield intercepts taps during Edit Mode and routes long-press to drag
+        View touchShield = new View(this);
+        touchShield.setClickable(true);
+        touchShield.setLongClickable(true);
+        box.addView(touchShield, new FrameLayout.LayoutParams(-1, -1));
+
+        // Subtle floating drag grip pill placed in open area without covering card content
+        TextView dragBadge = makeOverlayDragBadge();
+        FrameLayout.LayoutParams dgLp = new FrameLayout.LayoutParams(-2, -2,
+                MOD_TOP_PILL.equals(modId) ? (Gravity.CENTER_VERTICAL | Gravity.START) : (Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        if (MOD_TOP_PILL.equals(modId)) dgLp.setMargins(dp(8), 0, 0, 0);
+        else dgLp.setMargins(0, dp(4), 0, 0);
+        box.addView(dragBadge, dgLp);
+
+        attachEditDrag(box, touchShield, borderOverlay, modId, outline);
+        return box;
+    }
+
+    private TextView makeOverlayDragBadge() {
+        TextView b = new TextView(this);
+        b.setText("≡");
+        b.setTextSize(12f);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setTextColor(Color.WHITE);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(7), dp(1), dp(7), dp(1));
+        b.setBackground(makeBg(Color.argb(185, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)), dp(100), 0, 0));
+        b.setClickable(false);
+        b.setFocusable(false);
+        return b;
     }
 
     private View makeHandlePill(int col) { View v = new View(this); v.setBackground(makeBg(col, dp(100), dp(1), Color.WHITE)); return v; }
 
-    private void attachResizeTouch(View handle, View box, View frame, TextView badge, int pageIdx, HostedWidgetToken tok, int mode, float unitW, float unitH, int maxWU, int maxHU, int gap) {
+    private void attachResizeTouch(View handle, View box, TextView badge, HostedWidgetToken tok, int mode, PageMetrics m) {
+        final float unitW = m.unitW, unitH = m.unitH;
+        final int maxWU = m.maxWUnits, maxHU = m.maxHUnits, gap = m.gap;
         handle.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY; int startW, startH, curWU, curHU; boolean active = false;
             @Override public boolean onTouch(View v, MotionEvent ev) {
@@ -1026,7 +1553,7 @@ public class MainActivity extends AppCompatActivity {
                         active = true; isResizingWidget = true;
                         if (vp != null) vp.requestDisallowInterceptTouchEvent(true);
                         downX = ev.getRawX(); downY = ev.getRawY();
-                        startW = Math.max(dp(64), box.getWidth()); startH = Math.max(dp(64), frame.getHeight());
+                        startW = Math.max(dp(64), box.getWidth()); startH = Math.max(dp(64), box.getHeight());
                         curWU = tok.wUnits; curHU = tok.hUnits;
                         badge.setVisibility(View.VISIBLE); v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         return true;
@@ -1044,12 +1571,14 @@ public class MainActivity extends AppCompatActivity {
                             if (newHU == maxHU) newWU = Math.max(2, Math.min(maxWU, Math.round(newHU / ratio)));
                         }
                         curWU = newWU; curHU = newHU;
-                        int liveW = Math.max(dp(64), Math.round(curWU * unitW) - gap), liveH = Math.max(dp(64), Math.round(curHU * unitH) - gap);
+                        int liveW = Math.max(dp(64), Math.round(curWU * unitW) - gap);
+                        int liveH = Math.max(dp(64), Math.round(curHU * unitH) - gap);
                         if (box.getLayoutParams() instanceof FlexWrapLayout.FlexParams) {
-                            ((FlexWrapLayout.FlexParams) box.getLayoutParams()).explicitWidthPx = liveW;
+                            FlexWrapLayout.FlexParams fp = (FlexWrapLayout.FlexParams) box.getLayoutParams();
+                            fp.explicitWidthPx = liveW;
+                            fp.height = liveH;
                             box.requestLayout();
                         }
-                        ViewGroup.LayoutParams fLp = frame.getLayoutParams(); if (fLp != null) { fLp.height = liveH; frame.setLayoutParams(fLp); }
                         badge.setText((mode == 3 ? "⤢ " : "") + formatCells(curWU) + " × " + formatCells(curHU));
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -1060,12 +1589,23 @@ public class MainActivity extends AppCompatActivity {
                         badge.setVisibility(View.GONE);
                         final int finalWU = curWU, finalHU = curHU;
                         homePager.post(() -> {
-                            if (isFinishing() || isDestroyed() || pageIdx < 0 || pageIdx >= homePages.size()) return;
-                            List<String> pg = homePages.get(pageIdx); int liveIdx = -1;
-                            for (int k = 0; k < pg.size(); k++) { HostedWidgetToken t = HostedWidgetToken.parse(pg.get(k)); if (t != null && t.appWidgetId == tok.appWidgetId) { liveIdx = k; break; } }
-                            if (liveIdx != -1 && (finalWU != tok.wUnits || finalHU != tok.hUnits)) {
-                                pg.set(liveIdx, new HostedWidgetToken(tok.appWidgetId, tok.providerCls, finalWU, finalHU).encode());
+                            if (isFinishing() || isDestroyed()) return;
+                            int foundPage = -1, foundIdx = -1;
+                            for (int p = 0; p < homePages.size() && foundPage == -1; p++) {
+                                List<String> pg = homePages.get(p);
+                                for (int k = 0; k < pg.size(); k++) {
+                                    HostedWidgetToken t = HostedWidgetToken.parse(pg.get(k));
+                                    if (t != null && t.appWidgetId == tok.appWidgetId) { foundPage = p; foundIdx = k; break; }
+                                }
+                            }
+                            if (foundPage != -1 && (finalWU != tok.wUnits || finalHU != tok.hUnits)) {
+                                homePages.get(foundPage).set(foundIdx, new HostedWidgetToken(tok.appWidgetId, tok.providerCls, finalWU, finalHU).encode());
                                 saveHomePages(); rebuildAllPages();
+                                int newDisplayPg = findWidgetDisplayPage(tok.appWidgetId);
+                                if (newDisplayPg >= 0 && newDisplayPg != currentPage) {
+                                    scrollToPage(newDisplayPg, true);
+                                    Toast.makeText(MainActivity.this, "Moved to Page " + (newDisplayPg + 1) + " to fit", Toast.LENGTH_SHORT).show();
+                                }
                                 homePager.postDelayed(() -> triggerSingleWidgetUpdate(tok.providerCls, tok.appWidgetId), 140);
                             } else rebuildAllPages();
                         });
@@ -1080,17 +1620,28 @@ public class MainActivity extends AppCompatActivity {
 
     private View buildLiveHostedWidgetBox(HostedWidgetToken tok, int wPx, int hPx) {
         if (tok == null) return new View(this);
-        AppWidgetProviderInfo info = appWidgetManager.getAppWidgetInfo(tok.appWidgetId);
+        AppWidgetProviderInfo info = null;
+        try { info = appWidgetManager.getAppWidgetInfo(tok.appWidgetId); } catch (Throwable ignored) {}
         if (info == null) info = installedWidgetInfoMap.get(tok.providerCls);
-        if (info == null) return new View(this);
+        if (info == null) return createWidgetFallbackCard("Widget unavailable", tok.providerCls, tok.appWidgetId);
 
         boolean newlyCreated = false;
         AppWidgetHostView hv = hostViewCache.get(tok.appWidgetId);
         if (hv == null) {
-            hv = appWidgetHost.createView(getApplicationContext(), tok.appWidgetId, info);
-            hv.setAppWidget(tok.appWidgetId, info); hv.setPadding(0, 0, 0, 0);
-            hostViewCache.put(tok.appWidgetId, hv); newlyCreated = true;
+            try {
+                hv = appWidgetHost.createView(getApplicationContext(), tok.appWidgetId, info);
+                if (hv != null) {
+                    hv.setAppWidget(tok.appWidgetId, info);
+                    hv.setPadding(0, 0, 0, 0);
+                    hostViewCache.put(tok.appWidgetId, hv);
+                    newlyCreated = true;
+                }
+            } catch (Throwable t) {
+                hv = null;
+            }
         }
+        if (hv == null) return createWidgetFallbackCard("Widget failed to load", tok.providerCls, tok.appWidgetId);
+
         detachFromParent(hv);
 
         FrameLayout wrapper = new FrameLayout(this);
@@ -1113,45 +1664,35 @@ public class MainActivity extends AppCompatActivity {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { ArrayList<SizeF> s = new ArrayList<>(); s.add(new SizeF(wDp, hDp)); hv.updateAppWidgetSize(opts, s); }
             else hv.updateAppWidgetSize(opts, wDp, hDp, wDp, hDp);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
-    private View buildCoreModuleWrapper(int pageIdx, String modId, int contentHeightPx) {
-        View content = resolveCoreContentView(modId);
-        if (content == null) return new View(this);
-        if (!isCustomizeMode) return content;
-
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(6), dp(6), dp(6), dp(6));
-        GradientDrawable outline = new GradientDrawable(); outline.setCornerRadius(dp(24)); outline.setColor(Color.TRANSPARENT); outline.setStroke(dp(1), accentColor, dp(6), dp(4));
-        box.setBackground(outline);
-
-        LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setGravity(Gravity.CENTER_VERTICAL); bar.setPadding(dp(4), dp(2), dp(4), dp(6));
-        TextView drag = new TextView(this); drag.setText("≡"); drag.setTextSize(15f); drag.setTypeface(null, Typeface.BOLD); drag.setTextColor(accentColor); drag.setPadding(dp(2), dp(2), dp(6), dp(2));
-        TextView lbl = new TextView(this); lbl.setText(getModuleDisplayName(modId)); lbl.setTextSize(11.5f); lbl.setTypeface(null, Typeface.BOLD);
-        lbl.setTextColor(currentThemeTextColor); lbl.setMaxLines(1); lbl.setEllipsize(TextUtils.TruncateAt.END);
-        bar.addView(drag); bar.addView(lbl);
-        box.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-        box.addView(content, new LinearLayout.LayoutParams(-1, contentHeightPx));
-        attachEditDrag(box, bar, modId, outline);
-        return box;
-    }
-
-    private void attachEditDrag(LinearLayout box, View handle, String modId, GradientDrawable outline) {
+    private void attachEditDrag(View box, View touchTarget, View borderOverlay, String modId, GradientDrawable outline) {
         View.OnLongClickListener startDrag = v -> {
             if (isResizingWidget) return false;
             box.setAlpha(0.45f);
             ClipData data = ClipData.newPlainText("module_id", modId); View.DragShadowBuilder sh = new View.DragShadowBuilder(box);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) box.startDragAndDrop(data, sh, modId, 0); else box.startDrag(data, sh, modId, 0);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) box.startDragAndDrop(data, sh, modId, 0); else box.startDrag(data, sh, modId, 0);
+            } catch (Throwable t) {
+                box.setAlpha(1f);
+                return false;
+            }
             return true;
         };
-        handle.setOnLongClickListener(startDrag); box.setOnLongClickListener(startDrag);
+        touchTarget.setOnLongClickListener(startDrag);
+        box.setOnLongClickListener(startDrag);
         box.setOnDragListener((v, ev) -> {
             switch (ev.getAction()) {
                 case DragEvent.ACTION_DRAG_STARTED: return true;
-                case DragEvent.ACTION_DRAG_ENTERED: v.setBackground(makeBg(Color.argb(28, 46, 204, 113), dp(22), dp(2), Color.parseColor("#2ECC71"))); return true;
-                case DragEvent.ACTION_DRAG_EXITED: v.setBackground(outline); return true;
+                case DragEvent.ACTION_DRAG_ENTERED:
+                    borderOverlay.setBackground(makeBg(Color.argb(36, 46, 204, 113), dp(22), dp(2), Color.parseColor("#2ECC71")));
+                    return true;
+                case DragEvent.ACTION_DRAG_EXITED:
+                    borderOverlay.setBackground(outline);
+                    return true;
                 case DragEvent.ACTION_DROP:
-                    v.setBackground(outline);
+                    borderOverlay.setBackground(outline);
                     if (ev.getLocalState() instanceof String) {
                         String dragged = (String) ev.getLocalState();
                         int[] src = findModuleLocation(dragged), dst = findModuleLocation(modId);
@@ -1163,7 +1704,10 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }
                     return true;
-                case DragEvent.ACTION_DRAG_ENDED: v.setAlpha(1f); v.setBackground(outline); return true;
+                case DragEvent.ACTION_DRAG_ENDED:
+                    v.setAlpha(1f);
+                    borderOverlay.setBackground(outline);
+                    return true;
                 default: return true;
             }
         });
@@ -1179,10 +1723,10 @@ public class MainActivity extends AppCompatActivity {
 
     private void rebuildPageDots() {
         pageDotsBar.removeAllViews();
-        if (homePages.size() <= 1) { pageDotsBar.setVisibility(View.GONE); return; }
+        if (displayPages.size() <= 1) { pageDotsBar.setVisibility(View.GONE); return; }
         pageDotsBar.setVisibility(View.VISIBLE);
         pageDotsBar.setBackground(makeBg(Color.argb(themeState == 0 ? 180 : 140, Color.red(cardBgColor), Color.green(cardBgColor), Color.blue(cardBgColor)), dp(100), 0, 0));
-        for (int i = 0; i < homePages.size(); i++) {
+        for (int i = 0; i < displayPages.size(); i++) {
             final int idx = i; boolean sel = (i == currentPage);
             View dot = new View(this); dot.setBackground(makeBg(sel ? accentColor : secondaryTextColor, dp(100), 0, 0)); dot.setAlpha(sel ? 1f : 0.45f);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sel ? dp(18) : dp(7), dp(7)); lp.setMargins(dp(4), 0, dp(4), 0);
@@ -1191,12 +1735,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void scrollToPage(int pageIdx, boolean smooth) {
-        if (homePages.isEmpty()) return;
-        currentPage = Math.max(0, Math.min(pageIdx, homePages.size() - 1));
-        prefs.edit().putInt(PREF_LAST_PAGE, currentPage).apply();
+        if (displayPages.isEmpty()) return;
+        currentPage = Math.max(0, Math.min(pageIdx, displayPages.size() - 1));
+        prefs.edit().putInt(PREF_LAST_PAGE, getCanonicalPageForDisplay(currentPage)).apply();
         int pW = pagerWidth > 0 ? pagerWidth : getResources().getDisplayMetrics().widthPixels;
         if (smooth) homePager.smoothScrollTo(currentPage * pW, 0); else homePager.scrollTo(currentPage * pW, 0);
         rebuildPageDots();
+        updateCustomizeBarState();
     }
 
     private TextView createEditChip(String txt, int bg, int fg, View.OnClickListener l) {
@@ -1206,14 +1751,14 @@ public class MainActivity extends AppCompatActivity {
         c.setLayoutParams(lp); c.setOnClickListener(l); return c;
     }
 
-    private void removeModule(int pageIdx, int idx) {
-        if (pageIdx < 0 || pageIdx >= homePages.size()) return;
-        List<String> pg = homePages.get(pageIdx);
-        if (idx < 0 || idx >= pg.size() || isCoreModule(pg.get(idx))) return;
-        String id = pg.remove(idx);
+    private void removeModule(String modId) {
+        if (modId == null || isCoreModule(modId)) return;
+        int[] loc = findModuleLocation(modId);
+        if (loc == null) return;
+        String id = homePages.get(loc[0]).remove(loc[1]);
         if (id.startsWith(MOD_HW_PREFIX)) {
             HostedWidgetToken t = HostedWidgetToken.parse(id);
-            if (t != null) { hostViewCache.remove(t.appWidgetId); try { appWidgetHost.deleteAppWidgetId(t.appWidgetId); } catch (Exception ignored) {} }
+            if (t != null) { hostViewCache.remove(t.appWidgetId); safeDeleteAppWidgetId(t.appWidgetId); }
         }
         saveHomePages(); stopInAppOnlyWidgetServices(); scheduleRebuild();
     }
@@ -1224,7 +1769,7 @@ public class MainActivity extends AppCompatActivity {
             Intent i = new Intent(getApplicationContext(), c); i.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
             i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, new int[]{appWidgetId});
             sendBroadcast(i);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private void updateAllHostedWidgets() {
@@ -1237,8 +1782,12 @@ public class MainActivity extends AppCompatActivity {
     private void beginAddLiveWidget(AppWidgetEntry entry) {
         AppWidgetProviderInfo info = installedWidgetInfoMap.get(entry.providerClass.getName());
         if (info == null) { Toast.makeText(this, "Widget provider unavailable", Toast.LENGTH_SHORT).show(); return; }
-        int id = appWidgetHost.allocateAppWidgetId();
-        boolean bound = appWidgetManager.bindAppWidgetIdIfAllowed(id, info.provider);
+        int id;
+        try { id = appWidgetHost.allocateAppWidgetId(); }
+        catch (Throwable t) { Toast.makeText(this, "Unable to allocate widget", Toast.LENGTH_SHORT).show(); return; }
+
+        boolean bound = false;
+        try { bound = appWidgetManager.bindAppWidgetIdIfAllowed(id, info.provider); } catch (Throwable ignored) {}
         if (bound) checkConfigureAndFinishAdd(id, entry.providerClass.getName());
         else {
             pendingWidgetId = id; pendingProviderCls = entry.providerClass.getName();
@@ -1247,47 +1796,76 @@ public class MainActivity extends AppCompatActivity {
             bind.putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) bind.putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.getProfile());
             try { bindWidgetLauncher.launch(bind); }
-            catch (Exception ex) { try { appWidgetHost.deleteAppWidgetId(id); } catch (Exception ignored) {} Toast.makeText(this, "Cannot bind widget on this device", Toast.LENGTH_SHORT).show(); }
+            catch (Throwable ex) { safeDeleteAppWidgetId(id); Toast.makeText(this, "Cannot bind widget on this device", Toast.LENGTH_SHORT).show(); }
         }
     }
 
     private void checkConfigureAndFinishAdd(int widgetId, String providerCls) {
-        AppWidgetProviderInfo info = appWidgetManager.getAppWidgetInfo(widgetId);
+        AppWidgetProviderInfo info = null;
+        try { info = appWidgetManager.getAppWidgetInfo(widgetId); } catch (Throwable ignored) {}
         if (info != null && info.configure != null) {
             pendingWidgetId = widgetId; pendingProviderCls = providerCls;
             Intent cfg = new Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE);
             cfg.setComponent(info.configure); cfg.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
-            try { configureWidgetLauncher.launch(cfg); return; } catch (Exception ignored) {}
+            try { configureWidgetLauncher.launch(cfg); return; } catch (Throwable ignored) {}
         }
         commitHostedWidgetToCurrentPage(widgetId, providerCls);
     }
 
+    // Places widget on current page if space permits; otherwise automatically moves to next available page
     private void commitHostedWidgetToCurrentPage(int widgetId, String providerCls) {
-        AppWidgetProviderInfo info = appWidgetManager.getAppWidgetInfo(widgetId);
+        AppWidgetProviderInfo info = null;
+        try { info = appWidgetManager.getAppWidgetInfo(widgetId); } catch (Throwable ignored) {}
         if (info == null) info = installedWidgetInfoMap.get(providerCls);
+
+        PageMetrics m = computePageMetrics();
         int[] halfUnits = computeDefaultHalfUnits(info);
-        String token = new HostedWidgetToken(widgetId, providerCls, halfUnits[0], halfUnits[1]).encode();
+        int wu = Math.max(2, Math.min(m.maxWUnits, halfUnits[0]));
+        int hu = Math.max(2, Math.min(m.maxHUnits, halfUnits[1]));
+        String token = new HostedWidgetToken(widgetId, providerCls, wu, hu).encode();
+
         if (homePages.isEmpty()) homePages.add(new ArrayList<>());
-        homePages.get(currentPage).add(token);
-        try { setWidgetUserPaused(this, Class.forName(providerCls), false); } catch (Exception ignored) {}
+
+        int startCanonical = Math.max(0, Math.min(getCanonicalPageForDisplay(currentPage), homePages.size() - 1));
+        int targetCanonical = -1;
+        for (int p = startCanonical; p < homePages.size(); p++) {
+            List<String> trial = new ArrayList<>(homePages.get(p));
+            trial.add(token);
+            if (estimatePageHeightPx(trial, m) <= m.usableH + dp(2)) {
+                targetCanonical = p;
+                break;
+            }
+        }
+
+        if (targetCanonical == -1) {
+            if (homePages.size() < MAX_HOME_PAGES) {
+                homePages.add(new ArrayList<>());
+                targetCanonical = homePages.size() - 1;
+            } else {
+                safeDeleteAppWidgetId(widgetId);
+                Toast.makeText(this, "No space left on pages (max " + MAX_HOME_PAGES + " pages)", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+
+        int prevDisplayPage = currentPage;
+        homePages.get(targetCanonical).add(token);
+        try { setWidgetUserPaused(this, Class.forName(providerCls), false); } catch (Throwable ignored) {}
         saveHomePages(); rebuildAllPages();
+
+        int destDisplayPage = findWidgetDisplayPage(widgetId);
+        final int scrollTarget = destDisplayPage >= 0 ? destDisplayPage : getFirstDisplayPageForCanonical(targetCanonical);
+        boolean movedToNext = (scrollTarget != prevDisplayPage);
+        currentPage = scrollTarget;
+
+        if (movedToNext) {
+            Toast.makeText(this, "No space on page — placed on Page " + (scrollTarget + 1), Toast.LENGTH_SHORT).show();
+        }
         homePager.postDelayed(() -> {
             triggerSingleWidgetUpdate(providerCls, widgetId);
             autoStartHostedWidgetServices();
-            scrollToPage(currentPage, false);
-            if (currentPage < pagerTrack.getChildCount() && pagerTrack.getChildAt(currentPage) instanceof ScrollView)
-                ((ScrollView) pagerTrack.getChildAt(currentPage)).fullScroll(View.FOCUS_DOWN);
+            scrollToPage(scrollTarget, movedToNext);
         }, 180);
-    }
-
-    private String getModuleDisplayName(String id) {
-        if (MOD_TOP_PILL.equals(id)) return "Top Pill"; if (MOD_RAM.equals(id)) return "RAM";
-        if (MOD_STORAGE.equals(id)) return "Storage"; if (MOD_BATTERY.equals(id)) return "Battery";
-        if (id.startsWith(MOD_HW_PREFIX)) {
-            HostedWidgetToken t = HostedWidgetToken.parse(id);
-            if (t != null) { AppWidgetEntry e = findAppWidgetEntry(t.providerCls); if (e != null) return getRealWidgetLabel(e); }
-        }
-        return "Widget";
     }
 
     private void showAddWidgetDialog() {
@@ -1347,7 +1925,7 @@ public class MainActivity extends AppCompatActivity {
         HomePagerView(Context c) { super(c); slop = ViewConfiguration.get(c).getScaledTouchSlop(); }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
-            if (homePages.size() <= 1 || isResizingWidget) return false;
+            if (displayPages.size() <= 1 || isResizingWidget) return false;
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) { downX = ev.getX(); downY = ev.getY(); super.onInterceptTouchEvent(ev); return false; }
             if (act == MotionEvent.ACTION_MOVE) {
@@ -1359,16 +1937,16 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @Override public boolean onTouchEvent(MotionEvent ev) {
-            if (homePages.size() <= 1 || isResizingWidget) return false;
+            if (displayPages.size() <= 1 || isResizingWidget) return false;
             if (vt == null) vt = VelocityTracker.obtain();
             vt.addMovement(ev);
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) { downX = ev.getX(); }
             else if (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                 vt.computeCurrentVelocity(1000); float vx = vt.getXVelocity(); vt.recycle(); vt = null;
                 int pW = Math.max(1, getWidth()), target = currentPage; float dragged = ev.getX() - downX;
-                if (vx < -450 || dragged < -pW * 0.22f) target = Math.min(homePages.size() - 1, currentPage + 1);
+                if (vx < -450 || dragged < -pW * 0.22f) target = Math.min(displayPages.size() - 1, currentPage + 1);
                 else if (vx > 450 || dragged > pW * 0.22f) target = Math.max(0, currentPage - 1);
-                else target = Math.max(0, Math.min(homePages.size() - 1, Math.round((float) getScrollX() / pW)));
+                else target = Math.max(0, Math.min(displayPages.size() - 1, Math.round((float) getScrollX() / pW)));
                 scrollToPage(target, true);
                 return true;
             }
@@ -1453,8 +2031,16 @@ public class MainActivity extends AppCompatActivity {
         d.show();
     }
 
-    private void startNetworkSpeedService() { Intent i = new Intent(this, NetworkSpeedService.class); if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i); else startService(i); }
-    private void stopNetworkSpeedService() { stopService(new Intent(this, NetworkSpeedService.class)); }
+    private void startNetworkSpeedService() {
+        try {
+            Intent i = new Intent(this, NetworkSpeedService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i); else startService(i);
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopNetworkSpeedService() {
+        try { stopService(new Intent(this, NetworkSpeedService.class)); } catch (Throwable ignored) {}
+    }
 
     @Override
     public void onRequestPermissionsResult(int req, @NonNull String[] perms, @NonNull int[] res) {
@@ -1474,8 +2060,16 @@ public class MainActivity extends AppCompatActivity {
         refreshAlarmGradientState();
         uiHandler.postDelayed(this::autoStartHostedWidgetServices, 220);
     }
+
     @Override protected void onPause() { super.onPause(); sOwnHomeInForeground = false; try { unregisterReceiver(alarmStateReceiver); } catch (IllegalArgumentException ignored) {} }
-    @Override protected void onDestroy() { super.onDestroy(); uiHandler.removeCallbacksAndMessages(null); ensureHostListening(false); if (!isChangingConfigurations() && !sIsThemeRecreating) stopInAppOnlyWidgetServices(); stopAlarmGradient(); }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        uiHandler.removeCallbacksAndMessages(null);
+        ensureHostListening(false);
+        if (!isChangingConfigurations() && !sIsThemeRecreating) stopInAppOnlyWidgetServices();
+        stopAlarmGradient();
+    }
 
     private boolean isLandscape() { return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE; }
     private int dp(int px) { return (int) (px * getResources().getDisplayMetrics().density + 0.5f); }
@@ -1672,10 +2266,12 @@ public class MainActivity extends AppCompatActivity {
     private void updateAllWidgets() {
         Class<?>[] cls = {Photowidget.class, SnakeWidget.class, WaterWidgetProvider.class, HourglassWidget.class, CoinWidget.class, GearWidgetProvider.class, MazeWidgetProvider.class, DrawingWidgetProvider.class, FidgetSpinnerWidget.class};
         for (Class<?> c : cls) {
-            int[] ids = appWidgetManager.getAppWidgetIds(new ComponentName(this, c));
-            if (ids != null && ids.length > 0) {
-                Intent i = new Intent(getApplicationContext(), c); i.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE); i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids); sendBroadcast(i);
-            }
+            try {
+                int[] ids = appWidgetManager.getAppWidgetIds(new ComponentName(this, c));
+                if (ids != null && ids.length > 0) {
+                    Intent i = new Intent(getApplicationContext(), c); i.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE); i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids); sendBroadcast(i);
+                }
+            } catch (Throwable ignored) {}
         }
     }
 }

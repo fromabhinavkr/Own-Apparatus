@@ -1,6 +1,7 @@
 package com.abhinav.ownapp;
 
 import android.Manifest;
+import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
@@ -22,6 +23,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -29,10 +31,15 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.pdf.PdfRenderer;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.hardware.fingerprint.FingerprintManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,6 +47,8 @@ import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.StrictMode;
 import android.os.SystemClock;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.transition.TransitionManager;
@@ -63,6 +72,7 @@ import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebBackForwardList;
@@ -73,6 +83,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
@@ -81,6 +92,7 @@ import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -106,6 +118,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.lang.ref.WeakReference;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -123,6 +136,15 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private static final String PREF_SEARCH_BAR_STYLE = "search_bar_style";
     private static final String PREF_MAGNIFY_ENABLED = "magnify_enabled";
     private static final String PREF_VIDEO_CONTROL_ENABLED = "video_control_enabled";
+    private static final String PREF_LOCK_ENABLED = "browser_lock_enabled";
+    private static final String PREF_LOCK_PIN_HASH = "browser_lock_pin_hash";
+    private static final String PREF_LOCK_PIN_LENGTH = "browser_lock_pin_length";
+    private static final String PREF_LOCK_FINGERPRINT_ENABLED = "browser_lock_fingerprint_enabled";
+
+    // Memory & Stability Limits
+    private static final int MAX_LIVE_TABS = 3;
+    private static final int MAX_SAVED_STATE_BYTES = 64 * 1024; // 64 KB cap per tab to prevent SharedPreferences/Heap OOM
+    private static final long SESSION_SAVE_DEBOUNCE_MS = 1500L;
 
     private FrameLayout webViewContainer, quarterFlowerContainer;
     private QuarterFlowerView quarterFlowerView;
@@ -151,6 +173,17 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private boolean isFullscreen = false, isVideoMode = false, isVideoCapsuleHidden = false, isBrowserLoaded = false;
     private boolean isVideoCurrentlyPlaying = false, isVideoCurrentlyMuted = false;
 
+    // Browser Lock & Unlock State
+    private boolean isLockEnabled = false;
+    private boolean isFingerprintLockEnabled = false;
+    private boolean isBrowserLocked = false;
+    private boolean skipNextLock = false;
+    private boolean shouldPromptBiometricOnResume = false;
+    private String pendingExternalUrl = null;
+    private ViewGroup lockOverlay = null;
+    private CancellationSignal biometricCancellationSignal = null;
+    private AlertDialog legacyFingerprintDialog = null;
+
     private LinearLayout tabsOverlay, downloadsOverlay, downloadsList, homeOverlay;
     private GridLayout tabsGrid, homeShortcutList;
 
@@ -160,7 +193,19 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private ActivityResultLauncher<String[]> permissionLauncher;
     private PermissionRequest mPendingPermissionRequest;
 
-    private static class TabInfo { WebView webView; Bitmap preview; String title = "New Tab"; boolean isPinned = false; String savedStateBase64 = null; }
+    private static class TabInfo {
+        WebView webView;
+        Bitmap preview;
+        String title = "New Tab";
+        String url = "about:blank";
+        boolean isPinned = false;
+        boolean isDesktopMode = false;
+        String savedStateBase64 = null;
+        long lastUsedTime = 0L;
+        long lastCrashTime = 0L;
+        int consecutiveCrashes = 0;
+    }
+
     private final List<TabInfo> tabs = new ArrayList<>();
     private int currentTabIndex = 0;
     private String defaultUserAgent = null;
@@ -176,21 +221,26 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private static final String PREF_CUSTOM_LINKS = "custom_links_json";
     private static final String PREF_SAVED_SESSION = "saved_browser_session";
 
+    // Optimized video detector: avoids scanning document.getElementsByTagName('*') on infinite-scroll feeds (e.g., Instagram Reels),
+    // pauses polling when tab is hidden, debounces media events, and clears stale video references to allow GC.
     private static final String VIDEO_DETECTOR_JS =
-            "(function(){ if(window!==window.top) return; if(!window._ownVideoDetectorInstalled){ window._ownVideoDetectorInstalled=true; window._ownLastVState=''; window._ownActiveVideo=null; window._ownTickCount=0;" +
-                    "var collect=function(root,out,deep){ if(!root) return; try{ var vids=root.getElementsByTagName('video'); for(var i=0;i<vids.length;i++) out.push({v:vids[i],win:root.defaultView||window,frame:null}); if(deep){ var all=root.getElementsByTagName('*'); for(var j=0;j<all.length;j++){ if(all[j].shadowRoot) collect(all[j].shadowRoot,out,true); } } var ifr=root.getElementsByTagName('iframe'); for(var k=0;k<ifr.length;k++){ try{ var doc=ifr[k].contentDocument||(ifr[k].contentWindow&&ifr[k].contentWindow.document); if(doc){ var fv=doc.getElementsByTagName('video'); for(var m=0;m<fv.length;m++) out.push({v:fv[m],win:ifr[k].contentWindow||window,frame:ifr[k]}); } }catch(e){} } }catch(e){} };" +
-                    "var visScore=function(item){ var v=item.v; if(!v||!v.isConnected) return 0; try{ var win=item.win||window; var st=win.getComputedStyle(v); if(!st||st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity)<0.1) return 0; var r=v.getBoundingClientRect(); if(r.width<140||r.height<90) return 0; if(item.frame){ var fr=item.frame.getBoundingClientRect(); var mvw=window.innerWidth||1,mvh=window.innerHeight||1; var fvw=Math.max(0,Math.min(fr.right,mvw)-Math.max(fr.left,0)),fvh=Math.max(0,Math.min(fr.bottom,mvh)-Math.max(fr.top,0)); if(fvw*fvh<8000) return 0; } var vw=win.innerWidth||1,vh=win.innerHeight||1; var visW=Math.max(0,Math.min(r.right,vw)-Math.max(r.left,0)),visH=Math.max(0,Math.min(r.bottom,vh)-Math.max(r.top,0)); var area=visW*visH,tot=r.width*r.height; if(area<8000||(tot>0&&(area/tot)<0.22)) return 0; return area; }catch(e){ return 0; } };" +
+            "(function(){ if(window!==window.top) return; if(!window._ownVideoDetectorInstalled){ window._ownVideoDetectorInstalled=true; window._ownLastVState=''; window._ownActiveVideo=null; window._ownVEvT=null; window._ownVScrollT=null;" +
+                    "var collect=function(root,out){ if(!root) return; try{ var vids=root.getElementsByTagName('video'); for(var i=0;i<vids.length;i++) out.push({v:vids[i],win:root.defaultView||window,frame:null}); var ifr=root.getElementsByTagName('iframe'); var maxIfr=Math.min(ifr.length,6); for(var k=0;k<maxIfr;k++){ try{ var doc=ifr[k].contentDocument||(ifr[k].contentWindow&&ifr[k].contentWindow.document); if(doc){ var fv=doc.getElementsByTagName('video'); for(var m=0;m<fv.length;m++) out.push({v:fv[m],win:ifr[k].contentWindow||window,frame:ifr[k]}); } }catch(e){} } }catch(e){} };" +
+                    "var visScore=function(item){ var v=item.v; if(!v||!v.isConnected) return 0; try{ var win=item.win||window; var r=v.getBoundingClientRect(); if(r.width<140||r.height<90) return 0; var vw=win.innerWidth||1,vh=win.innerHeight||1; var visW=Math.max(0,Math.min(r.right,vw)-Math.max(r.left,0)),visH=Math.max(0,Math.min(r.bottom,vh)-Math.max(r.top,0)); var area=visW*visH,tot=r.width*r.height; if(area<8000||(tot>0&&(area/tot)<0.22)) return 0; var st=win.getComputedStyle(v); if(!st||st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity)<0.1) return 0; if(item.frame){ var fr=item.frame.getBoundingClientRect(); var mvw=window.innerWidth||1,mvh=window.innerHeight||1; var fvw=Math.max(0,Math.min(fr.right,mvw)-Math.max(fr.left,0)),fvh=Math.max(0,Math.min(fr.bottom,mvh)-Math.max(fr.top,0)); if(fvw*fvh<8000) return 0; } return area; }catch(e){ return 0; } };" +
                     "var isReal=function(item,allowPaused){ var v=item&&item.v; if(!v||!v.isConnected||v.ended||v.readyState<2) return false; if(!allowPaused&&v.paused) return false; if((v.videoWidth===0||v.videoHeight===0)&&v.readyState<3) return false; if(v.loop&&v.muted&&!v.controls&&v.duration>0&&isFinite(v.duration)&&v.duration<2.5) return false; return visScore(item)>0; };" +
-                    "var findBest=function(allowPaused,deep){ var list=[]; collect(document,list,deep); var best=null,bestS=0; for(var i=0;i<list.length;i++){ if(!isReal(list[i],allowPaused)) continue; var s=visScore(list[i]); if(!list[i].v.paused) s*=3; if(!list[i].v.muted&&list[i].v.volume>0) s*=1.5; if(s>bestS){ bestS=s; best=list[i]; } } return best; };" +
-                    "window._ownCheckVideo=function(force){ try{ var deep=!!force||(window._ownTickCount++%2===0); var cur=findBest(false,deep); if(!cur&&!deep) cur=findBest(false,true); if(cur){ window._ownActiveVideo=cur; window.activeVideo=cur.v; var m=!!(cur.v.muted||cur.v.volume===0); var k='1:1:'+(m?'1':'0'); if(force||k!==window._ownLastVState){ window._ownLastVState=k; OwnBrowser.onVideoState(true,true,m); } return; } var prev=window._ownActiveVideo; if(prev&&isReal(prev,true)){ window.activeVideo=prev.v; var pm=!!(prev.v.muted||prev.v.volume===0); var pk='1:0:'+(pm?'1':'0'); if(force||pk!==window._ownLastVState){ window._ownLastVState=pk; OwnBrowser.onVideoState(true,false,pm); } return; } window._ownActiveVideo=null; window.activeVideo=null; var nk='0:0:0'; if(force||nk!==window._ownLastVState){ window._ownLastVState=nk; OwnBrowser.onVideoState(false,false,false); } }catch(e){} };" +
-                    "window._ownTogglePlay=function(){ var item=window._ownActiveVideo; if(!item||!item.v||!item.v.isConnected) item=findBest(true,true); if(item&&item.v){ window._ownActiveVideo=item; window.activeVideo=item.v; if(item.v.paused){ var p=item.v.play(); if(p&&p.catch) p.catch(function(){}); } else { item.v.pause(); } setTimeout(function(){ window._ownCheckVideo(true); },120); } else { window._ownCheckVideo(true); } };" +
-                    "window._ownToggleMute=function(){ var item=window._ownActiveVideo; if(!item||!item.v||!item.v.isConnected) item=findBest(true,true); if(item&&item.v){ window._ownActiveVideo=item; window.activeVideo=item.v; if(item.v.muted||item.v.volume===0){ item.v.muted=false; if(item.v.volume===0) item.v.volume=1.0; } else { item.v.muted=true; } setTimeout(function(){ window._ownCheckVideo(true); },80); } };" +
-                    "try{ var oPlay=HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play=function(){ var res=oPlay.apply(this,arguments); if(this&&this.tagName==='VIDEO'){ setTimeout(function(){ window._ownCheckVideo(false); },180); } return res; }; }catch(e){}" +
-                    "var onEv=function(e){ if(e&&e.target&&e.target.tagName==='VIDEO'){ setTimeout(function(){ window._ownCheckVideo(false); },90); } };" +
-                    "['play','playing','pause','volumechange','ended','emptied','loadeddata','canplay'].forEach(function(ev){ document.addEventListener(ev,onEv,true); });" +
-                    "window.addEventListener('scroll',function(){ if(window._ownVScrollT) clearTimeout(window._ownVScrollT); window._ownVScrollT=setTimeout(function(){ window._ownCheckVideo(false); },260); },{passive:true});" +
+                    "var findBest=function(allowPaused){ var list=[]; collect(document,list); var best=null,bestS=0; for(var i=0;i<list.length;i++){ if(!isReal(list[i],allowPaused)) continue; var s=visScore(list[i]); if(!list[i].v.paused) s*=3; if(!list[i].v.muted&&list[i].v.volume>0) s*=1.5; if(s>bestS){ bestS=s; best=list[i]; } } return best; };" +
+                    "window._ownCheckVideo=function(force){ if(document.hidden&&!force) return; try{ var cur=findBest(false); if(cur){ window._ownActiveVideo=cur; window.activeVideo=cur.v; var m=!!(cur.v.muted||cur.v.volume===0); var k='1:1:'+(m?'1':'0'); if(force||k!==window._ownLastVState){ window._ownLastVState=k; OwnBrowser.onVideoState(true,true,m); } return; } var prev=window._ownActiveVideo; if(prev&&isReal(prev,true)){ window.activeVideo=prev.v; var pm=!!(prev.v.muted||prev.v.volume===0); var pk='1:0:'+(pm?'1':'0'); if(force||pk!==window._ownLastVState){ window._ownLastVState=pk; OwnBrowser.onVideoState(true,false,pm); } return; } window._ownActiveVideo=null; window.activeVideo=null; var nk='0:0:0'; if(force||nk!==window._ownLastVState){ window._ownLastVState=nk; OwnBrowser.onVideoState(false,false,false); } }catch(e){} };" +
+                    "window._ownTogglePlay=function(){ var item=window._ownActiveVideo; if(!item||!item.v||!item.v.isConnected) item=findBest(true); if(item&&item.v){ window._ownActiveVideo=item; window.activeVideo=item.v; if(item.v.paused){ var p=item.v.play(); if(p&&p.catch) p.catch(function(){}); } else { item.v.pause(); } setTimeout(function(){ window._ownCheckVideo(true); },120); } else { window._ownCheckVideo(true); } };" +
+                    "window._ownToggleMute=function(){ var item=window._ownActiveVideo; if(!item||!item.v||!item.v.isConnected) item=findBest(true); if(item&&item.v){ window._ownActiveVideo=item; window.activeVideo=item.v; if(item.v.muted||item.v.volume===0){ item.v.muted=false; if(item.v.volume===0) item.v.volume=1.0; } else { item.v.muted=true; } setTimeout(function(){ window._ownCheckVideo(true); },80); } };" +
+                    "var scheduleCheck=function(delay){ if(window._ownVEvT) clearTimeout(window._ownVEvT); window._ownVEvT=setTimeout(function(){ window._ownVEvT=null; window._ownCheckVideo(false); },delay); };" +
+                    "var onEv=function(e){ if(e&&e.target&&e.target.tagName==='VIDEO'){ scheduleCheck(120); } };" +
+                    "['play','playing','pause','volumechange','ended','emptied','canplay'].forEach(function(ev){ document.addEventListener(ev,onEv,true); });" +
+                    "window.addEventListener('scroll',function(){ if(window._ownVScrollT) clearTimeout(window._ownVScrollT); window._ownVScrollT=setTimeout(function(){ window._ownVScrollT=null; window._ownCheckVideo(false); },300); },{passive:true});" +
                     "document.addEventListener('fullscreenchange',function(){ setTimeout(function(){ window._ownCheckVideo(true); },150); });" +
-                    "setInterval(function(){ window._ownCheckVideo(false); },750); } window._ownCheckVideo(true); })();";
+                    "setInterval(function(){ if(!document.hidden) window._ownCheckVideo(false); },1200); } else if(window._ownCheckVideo){ window._ownCheckVideo(true); } })();";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable debouncedSessionSaveRunnable = () -> saveSession(false);
 
     private final Handler autoScrollHandler = new Handler(Looper.getMainLooper());
     private int currentAutoScrollSpeed = 0;
@@ -216,6 +266,9 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         searchBarStyle = browserPrefs.getInt(PREF_SEARCH_BAR_STYLE, STYLE_DEFAULT_BOTTOM);
         isMagnifyEnabled = browserPrefs.getBoolean(PREF_MAGNIFY_ENABLED, false);
         isVideoControlEnabled = browserPrefs.getBoolean(PREF_VIDEO_CONTROL_ENABLED, true);
+        isLockEnabled = browserPrefs.getBoolean(PREF_LOCK_ENABLED, false) && hasValidStoredPin();
+        isFingerprintLockEnabled = browserPrefs.getBoolean(PREF_LOCK_FINGERPRINT_ENABLED, false);
+        isBrowserLocked = isLockEnabled;
 
         int splashBgColor = (themeState == 0) ? Color.parseColor("#FFFFFF") : (themeState == 1) ? Color.parseColor("#1C1C1E") : Color.parseColor("#000000");
         FrameLayout splashOverlay = new FrameLayout(this); splashOverlay.setBackgroundColor(splashBgColor); splashOverlay.setClickable(true);
@@ -233,9 +286,25 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         rootLayout.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 rootLayout.getViewTreeObserver().removeOnPreDrawListener(this);
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    loadBrowserState();
-                    splashOverlay.animate().alpha(0f).setDuration(250).setInterpolator(new AccelerateDecelerateInterpolator()).withEndAction(() -> rootLayout.removeView(splashOverlay)).start();
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (isBrowserLocked) {
+                        // Show lock screen underneath splash so no private tabs ever flash before unlock
+                        showLockOverlay(false);
+                        splashOverlay.bringToFront();
+                    } else {
+                        loadBrowserState();
+                    }
+                    splashOverlay.animate().alpha(0f).setDuration(250).setInterpolator(new AccelerateDecelerateInterpolator()).withEndAction(() -> {
+                        rootLayout.removeView(splashOverlay);
+                        if (isBrowserLocked && isFingerprintLockEnabled && isFingerprintAvailable()) {
+                            mainHandler.postDelayed(() -> {
+                                if (isBrowserLocked && !isFinishing() && !isDestroyed()) {
+                                    triggerBiometricPrompt("Unlock Browser", "Use your fingerprint to unlock", PrivateBrowserActivity.this::unlockBrowser, null);
+                                }
+                            }, 120);
+                        }
+                    }).start();
                 });
                 return true;
             }
@@ -502,7 +571,12 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     }
 
     private void updateUrlBar(WebView view, String url) {
-        if (view == null || view != getCurrentWeb() || etSearchUrl == null) return;
+        if (view == null) return;
+        TabInfo info = getTabForWeb(view);
+        if (info != null && url != null && !url.trim().isEmpty()) {
+            info.url = url;
+        }
+        if (view != getCurrentWeb() || etSearchUrl == null) return;
         if (url == null || url.isEmpty() || "about:blank".equals(url) || url.startsWith("http://startpage")) {
             if (!etSearchUrl.hasFocus()) etSearchUrl.setText("");
             if (quarterFlowerView != null) quarterFlowerView.setUrlText("");
@@ -535,8 +609,40 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         ViewCompat.requestApplyInsets(decorView);
     }
 
-    @Override protected void onPause() { super.onPause(); if (isBrowserLoaded) saveSession(); for (TabInfo t : tabs) if (t.webView != null) t.webView.onPause(); }
-    @Override protected void onResume() { super.onResume(); getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT)); for (TabInfo t : tabs) if (t.webView != null) t.webView.onResume(); }
+    @Override protected void onPause() {
+        super.onPause();
+        cancelActiveBiometricPrompt();
+        mainHandler.removeCallbacks(debouncedSessionSaveRunnable);
+        if (isBrowserLoaded) saveSession(true);
+        for (TabInfo t : tabs) {
+            if (t.webView != null) t.webView.onPause();
+        }
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        // Automatically re-lock when leaving the app (unless opening an in-browser file/permission dialog)
+        if (isLockEnabled && hasValidStoredPin() && !skipNextLock && !isChangingConfigurations()) {
+            isBrowserLocked = true;
+            shouldPromptBiometricOnResume = true;
+            showLockOverlay(false);
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        skipNextLock = false;
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (isLockEnabled && hasValidStoredPin() && isBrowserLocked) {
+            boolean promptNow = shouldPromptBiometricOnResume;
+            shouldPromptBiometricOnResume = false;
+            showLockOverlay(promptNow);
+            return;
+        }
+        // Only resume the active visible tab; keep background tabs paused to save RAM/CPU
+        WebView current = getCurrentWeb();
+        if (current != null) current.onResume();
+    }
 
     private void beginSmoothTransition() {
         android.transition.TransitionSet transition = new android.transition.TransitionSet();
@@ -619,37 +725,139 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     }
 
     @Override public void onConfigurationChanged(@NonNull Configuration newConfig) { super.onConfigurationChanged(newConfig); if (isVideoMode && !isQuarterFlowerMode()) { beginSmoothTransition(); updateVideoCapsuleOrientation(newConfig.orientation); } }
-    @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) createNewTab(intent.getData().toString(), false, true); }
-    @Override public void onLowMemory() { super.onLowMemory(); for (TabInfo t : tabs) if (t.webView != null) t.webView.clearCache(false); }
-    @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (level >= TRIM_MEMORY_MODERATE) for (TabInfo t : tabs) if (t.webView != null) t.webView.clearCache(false); }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+            if (isBrowserLocked) pendingExternalUrl = intent.getData().toString();
+            else createNewTab(intent.getData().toString(), false, true);
+        }
+    }
 
-    private String encodeWebViewState(WebView webView) { try { Bundle bundle = new Bundle(); WebBackForwardList list = webView.saveState(bundle); if (list != null && list.getSize() > 0) { Parcel parcel = Parcel.obtain(); bundle.writeToParcel(parcel, 0); byte[] bytes = parcel.marshall(); parcel.recycle(); return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP); } } catch (Exception e) { e.printStackTrace(); } return null; }
-    private boolean restoreWebViewState(WebView webView, String base64State) { if (base64State == null || base64State.trim().isEmpty()) return false; try { byte[] bytes = android.util.Base64.decode(base64State, android.util.Base64.NO_WRAP); Parcel parcel = Parcel.obtain(); parcel.unmarshall(bytes, 0, bytes.length); parcel.setDataPosition(0); Bundle bundle = new Bundle(); bundle.setClassLoader(PrivateBrowserActivity.class.getClassLoader()); bundle.readFromParcel(parcel); parcel.recycle(); WebBackForwardList list = webView.restoreState(bundle); return list != null && list.getSize() > 0; } catch (Exception e) { e.printStackTrace(); } return false; }
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        hibernateAllBackgroundTabs(true);
+        WebView cur = getCurrentWeb();
+        if (cur != null) cur.clearCache(false);
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            hibernateAllBackgroundTabs(level >= TRIM_MEMORY_RUNNING_CRITICAL);
+            WebView cur = getCurrentWeb();
+            if (cur != null) cur.clearCache(false);
+        }
+    }
+
+    // Safely serializes WebView state with a strict size cap so long SPA doomscroll sessions
+    // (like Instagram Reels) never overflow RAM or SharedPreferences.
+    private String encodeWebViewState(WebView webView) {
+        if (webView == null) return null;
+        Parcel parcel = null;
+        try {
+            Bundle bundle = new Bundle();
+            WebBackForwardList list = webView.saveState(bundle);
+            if (list != null && list.getSize() > 0) {
+                parcel = Parcel.obtain();
+                bundle.writeToParcel(parcel, 0);
+                if (parcel.dataSize() > MAX_SAVED_STATE_BYTES) {
+                    return null; // Too large (e.g., deep SPA history); fall back to clean URL restore
+                }
+                byte[] bytes = parcel.marshall();
+                if (bytes.length > MAX_SAVED_STATE_BYTES) return null;
+                return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (parcel != null) parcel.recycle();
+        }
+        return null;
+    }
+
+    private boolean restoreWebViewState(WebView webView, String base64State) {
+        if (webView == null || base64State == null || base64State.trim().isEmpty()) return false;
+        Parcel parcel = null;
+        try {
+            byte[] bytes = android.util.Base64.decode(base64State, android.util.Base64.NO_WRAP);
+            if (bytes.length > MAX_SAVED_STATE_BYTES * 2) return false;
+            parcel = Parcel.obtain();
+            parcel.unmarshall(bytes, 0, bytes.length);
+            parcel.setDataPosition(0);
+            Bundle bundle = new Bundle();
+            bundle.setClassLoader(PrivateBrowserActivity.class.getClassLoader());
+            bundle.readFromParcel(parcel);
+            WebBackForwardList list = webView.restoreState(bundle);
+            return list != null && list.getSize() > 0;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (parcel != null) parcel.recycle();
+        }
+    }
+
+    private void scheduleSaveSession() {
+        mainHandler.removeCallbacks(debouncedSessionSaveRunnable);
+        mainHandler.postDelayed(debouncedSessionSaveRunnable, SESSION_SAVE_DEBOUNCE_MS);
+    }
 
     private void saveSession() {
+        scheduleSaveSession();
+    }
+
+    private void saveSession(boolean captureActiveState) {
         try {
             JSONArray arr = new JSONArray();
             for (int i = 0; i < tabs.size(); i++) {
                 TabInfo t = tabs.get(i);
                 if (t.webView != null) {
-                    String url = t.webView.getUrl(); if (url == null || url.trim().isEmpty()) url = "about:blank";
-                    JSONObject obj = new JSONObject(); obj.put("url", url); obj.put("isPinned", t.isPinned);
-                    String encodedState = encodeWebViewState(t.webView);
-                    if (encodedState != null) { obj.put("webState", encodedState); t.savedStateBase64 = encodedState; } else if (t.savedStateBase64 != null) obj.put("webState", t.savedStateBase64);
-                    arr.put(obj);
+                    String liveUrl = t.webView.getUrl();
+                    if (liveUrl != null && !liveUrl.trim().isEmpty()) t.url = liveUrl;
+                    if (captureActiveState && i == currentTabIndex) {
+                        t.savedStateBase64 = encodeWebViewState(t.webView);
+                    }
                 }
+                String url = (t.url == null || t.url.trim().isEmpty()) ? "about:blank" : t.url;
+                JSONObject obj = new JSONObject();
+                obj.put("url", url);
+                obj.put("title", t.title != null ? t.title : "New Tab");
+                obj.put("isPinned", t.isPinned);
+                obj.put("isDesktop", t.isDesktopMode);
+                if (t.savedStateBase64 != null && t.savedStateBase64.length() <= MAX_SAVED_STATE_BYTES * 2) {
+                    obj.put("webState", t.savedStateBase64);
+                }
+                arr.put(obj);
             }
             browserPrefs.edit().putString(PREF_SAVED_SESSION, arr.toString()).apply();
-        } catch (Exception e) { e.printStackTrace(); }
+        } catch (Throwable ignored) {}
     }
 
     private void restoreSession() {
         boolean loadedTabs = false;
         try {
             JSONArray arr = new JSONArray(browserPrefs.getString(PREF_SAVED_SESSION, "[]"));
-            for (int i = 0; i < arr.length(); i++) { JSONObject obj = arr.getJSONObject(i); createNewTab(obj.optString("url", "about:blank"), obj.optBoolean("isPinned", false), false, obj.optString("webState", null)); loadedTabs = true; }
-        } catch (Exception e) {}
-        if (!loadedTabs) createNewTab(null, false, true); else { sortTabsByPinStatus(); switchTab(tabs.size() - 1); }
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.getJSONObject(i);
+                // Lazily restore tabs as hibernated TabInfo records; only the active tab inflates a WebView!
+                TabInfo info = new TabInfo();
+                info.url = obj.optString("url", "about:blank");
+                info.title = obj.optString("title", "New Tab");
+                info.isPinned = obj.optBoolean("isPinned", false);
+                info.isDesktopMode = obj.optBoolean("isDesktop", false);
+                String state = obj.optString("webState", null);
+                if (state != null && state.length() <= MAX_SAVED_STATE_BYTES * 2) info.savedStateBase64 = state;
+                info.lastUsedTime = i;
+                tabs.add(info);
+                loadedTabs = true;
+            }
+        } catch (Exception ignored) {}
+        updateTabIconCount();
+        if (!loadedTabs) {
+            createNewTab(null, false, true);
+        } else {
+            sortTabsByPinStatus();
+            switchTab(tabs.size() - 1);
+        }
     }
 
     private void sortTabsByPinStatus() { TabInfo currentActiveTab = tabs.isEmpty() ? null : tabs.get(currentTabIndex); Collections.sort(tabs, (t1, t2) -> Boolean.compare(t2.isPinned, t1.isPinned)); if (currentActiveTab != null) currentTabIndex = tabs.indexOf(currentActiveTab); }
@@ -911,12 +1119,30 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         }
     }
 
+    // Automatically pauses its 60fps loop when homeOverlay is hidden
     private static class FanView extends View {
-        private final Paint paint; private final RectF bladeRect; private float rotation = 0f; private final float baseSpeed = 2.5f; private float currentSpeed = 2.5f; private int clickCount = 0; private boolean isBraking = false; private final Handler speedHandler = new Handler(Looper.getMainLooper());
+        private final Paint paint; private final RectF bladeRect; private float rotation = 0f; private final float baseSpeed = 2.5f; private float currentSpeed = 2.5f; private int clickCount = 0; private boolean isBraking = false; private boolean isAnimating = false;
+        private final Handler speedHandler = new Handler(Looper.getMainLooper());
         private final Runnable startBrakingTask = () -> { isBraking = true; };
-        private final Runnable animator = new Runnable() { @Override public void run() { if (isBraking) { currentSpeed *= 0.95f; if (currentSpeed <= baseSpeed) { currentSpeed = baseSpeed; isBraking = false; clickCount = 0; } } rotation += currentSpeed; if (rotation >= 360f) rotation -= 360f; invalidate(); postDelayed(this, 16); } };
+        private final Runnable animator = new Runnable() {
+            @Override public void run() {
+                if (!isAnimating) return;
+                if (isBraking) { currentSpeed *= 0.95f; if (currentSpeed <= baseSpeed) { currentSpeed = baseSpeed; isBraking = false; clickCount = 0; } }
+                rotation += currentSpeed; if (rotation >= 360f) rotation -= 360f;
+                invalidate();
+                postDelayed(this, 16);
+            }
+        };
         public FanView(Context context, int color) { super(context); paint = new Paint(Paint.ANTI_ALIAS_FLAG); paint.setColor(color); paint.setStyle(Paint.Style.FILL); bladeRect = new RectF(); setClickable(true); setFocusable(true); setOnClickListener(v -> { isBraking = false; if (clickCount < 5) { clickCount++; currentSpeed = baseSpeed + (clickCount * 2.0f); } speedHandler.removeCallbacks(startBrakingTask); speedHandler.postDelayed(startBrakingTask, 5000); }); }
-        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); post(animator); } @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(animator); speedHandler.removeCallbacks(startBrakingTask); }
+        private void updateAnimationState() {
+            boolean shouldRun = isAttachedToWindow() && getWindowVisibility() == VISIBLE && isShown();
+            if (shouldRun && !isAnimating) { isAnimating = true; post(animator); }
+            else if (!shouldRun && isAnimating) { isAnimating = false; removeCallbacks(animator); }
+        }
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); updateAnimationState(); }
+        @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); isAnimating = false; removeCallbacks(animator); speedHandler.removeCallbacks(startBrakingTask); }
+        @Override protected void onVisibilityChanged(@NonNull View changedView, int visibility) { super.onVisibilityChanged(changedView, visibility); updateAnimationState(); }
+        @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); updateAnimationState(); }
         @Override protected void onDraw(Canvas canvas) { super.onDraw(canvas); float cx = getWidth() / 2f, cy = getHeight() / 2f, radius = Math.min(cx, cy) * 0.85f; paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(6f); canvas.drawCircle(cx, cy, radius, paint); paint.setStyle(Paint.Style.FILL); canvas.drawCircle(cx, cy, radius * 0.2f, paint); canvas.save(); canvas.rotate(rotation, cx, cy); for (int i = 0; i < 4; i++) { bladeRect.set(cx - radius * 0.15f, cy - radius * 0.9f, cx + radius * 0.15f, cy - radius * 0.15f); canvas.drawRoundRect(bladeRect, 10f, 10f, paint); canvas.rotate(90f, cx, cy); } canvas.restore(); }
     }
 
@@ -927,14 +1153,31 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         @Override protected void onDraw(Canvas canvas) { super.onDraw(canvas); float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f, s = Math.min(w, h) * 0.25f; paint.setColor(color); paint.setStrokeWidth(s * 0.4f); paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND); canvas.save(); canvas.rotate(currentRotation, cx, cy); paint.setAlpha(currentAlpha); paint.setStyle(isPinned ? Paint.Style.FILL_AND_STROKE : Paint.Style.STROKE); canvas.drawRoundRect(cx - s, cy - s, cx + s, cy + s * 0.2f, s * 0.4f, s * 0.4f, paint); canvas.drawRect(cx - s * 0.5f, cy + s * 0.2f, cx + s * 0.5f, cy + s * 0.5f, paint); canvas.drawLine(cx, cy + s * 0.5f, cx, cy + s * 1.5f, paint); canvas.restore(); }
     }
 
+    // Automatically pauses its 60fps loop when homeOverlay is hidden
     public static class ScrollingLandscapeView extends View {
-        private Paint skyPaint, backMountainPaint, frontMountainPaint, celestialPaint; private Path backPath, frontPath; private float scrollOffset = 0f; private int themeState = 1; private final Handler animHandler = new Handler(Looper.getMainLooper());
-        private final Runnable animRunnable = new Runnable() { @Override public void run() { scrollOffset += 1.5f; if (scrollOffset > 12000f) scrollOffset -= 12000f; invalidate(); animHandler.postDelayed(this, 16); } };
+        private Paint skyPaint, backMountainPaint, frontMountainPaint, celestialPaint; private Path backPath, frontPath; private float scrollOffset = 0f; private int themeState = 1; private boolean isAnimating = false;
+        private final Handler animHandler = new Handler(Looper.getMainLooper());
+        private final Runnable animRunnable = new Runnable() {
+            @Override public void run() {
+                if (!isAnimating) return;
+                scrollOffset += 1.5f; if (scrollOffset > 12000f) scrollOffset -= 12000f;
+                invalidate();
+                animHandler.postDelayed(this, 16);
+            }
+        };
         public ScrollingLandscapeView(Context context) { super(context); init(); }
         private void init() { skyPaint = new Paint(Paint.ANTI_ALIAS_FLAG); backMountainPaint = new Paint(Paint.ANTI_ALIAS_FLAG); frontMountainPaint = new Paint(Paint.ANTI_ALIAS_FLAG); celestialPaint = new Paint(Paint.ANTI_ALIAS_FLAG); backPath = new Path(); frontPath = new Path(); }
         public void setTheme(int themeState) { this.themeState = themeState; int backColor, frontColor, celestialColor; if (themeState == 0) { backColor = Color.parseColor("#90CAF9"); frontColor = Color.parseColor("#42A5F5"); celestialColor = Color.parseColor("#FFD54F"); } else if (themeState == 1) { backColor = Color.parseColor("#3949AB"); frontColor = Color.parseColor("#283593"); celestialColor = Color.parseColor("#F48FB1"); } else { backColor = Color.parseColor("#2C2C2E"); frontColor = Color.parseColor("#1C1C1E"); celestialColor = Color.parseColor("#E5E5EA"); } backMountainPaint.setColor(backColor); frontMountainPaint.setColor(frontColor); celestialPaint.setColor(celestialColor); invalidate(); }
+        private void updateAnimationState() {
+            boolean shouldRun = isAttachedToWindow() && getWindowVisibility() == VISIBLE && isShown();
+            if (shouldRun && !isAnimating) { isAnimating = true; animHandler.post(animRunnable); }
+            else if (!shouldRun && isAnimating) { isAnimating = false; animHandler.removeCallbacks(animRunnable); }
+        }
         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) { super.onSizeChanged(w, h, oldw, oldh); if (w <= 0 || h <= 0) return; int skyStart, skyEnd; if (themeState == 0) { skyStart = Color.parseColor("#4DA8DA"); skyEnd = Color.parseColor("#EEF5FF"); } else if (themeState == 1) { skyStart = Color.parseColor("#1A237E"); skyEnd = Color.parseColor("#1C1C1E"); } else { skyStart = Color.parseColor("#000000"); skyEnd = Color.parseColor("#0B0C10"); } skyPaint.setShader(new LinearGradient(0, 0, 0, h, skyStart, skyEnd, Shader.TileMode.CLAMP)); float chunkW = 1200f; int resolution = 120; backPath.reset(); backPath.moveTo(0, h); for (int i = 0; i <= resolution; i++) { float x = i * (chunkW / resolution), rad = (float) (x * 2.0 * Math.PI / chunkW), y = h * 0.45f + (float) Math.sin(rad) * (h * 0.15f) + (float) Math.sin(rad * 2.0f) * (h * 0.1f); backPath.lineTo(x, y); } backPath.lineTo(chunkW, h); backPath.close(); frontPath.reset(); frontPath.moveTo(0, h); for (int i = 0; i <= resolution; i++) { float x = i * (chunkW / resolution), rad = (float) (x * 2.0 * Math.PI / chunkW), y = h * 0.70f + (float) Math.cos(rad) * (h * 0.12f) + (float) Math.sin(rad * 3.0f) * (h * 0.08f); frontPath.lineTo(x, y); } frontPath.lineTo(chunkW, h); frontPath.close(); }
-        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); animHandler.post(animRunnable); } @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); animHandler.removeCallbacks(animRunnable); }
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); updateAnimationState(); }
+        @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); isAnimating = false; animHandler.removeCallbacks(animRunnable); }
+        @Override protected void onVisibilityChanged(@NonNull View changedView, int visibility) { super.onVisibilityChanged(changedView, visibility); updateAnimationState(); }
+        @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); updateAnimationState(); }
         @Override protected void onDraw(@NonNull Canvas canvas) { super.onDraw(canvas); int w = getWidth(), h = getHeight(); if (w <= 0 || h <= 0) return; canvas.drawRect(0, 0, w, h, skyPaint); canvas.drawCircle(w * 0.8f, h * 0.35f, h * 0.2f, celestialPaint); float chunkW = 1200f, backOffset = (scrollOffset * 0.5f) % chunkW, frontOffset = scrollOffset % chunkW; canvas.save(); canvas.translate(-backOffset, 0); canvas.drawPath(backPath, backMountainPaint); canvas.translate(chunkW, 0); canvas.drawPath(backPath, backMountainPaint); canvas.translate(chunkW, 0); canvas.drawPath(backPath, backMountainPaint); canvas.restore(); canvas.save(); canvas.translate(-frontOffset, 0); canvas.drawPath(frontPath, frontMountainPaint); canvas.translate(chunkW, 0); canvas.drawPath(frontPath, frontMountainPaint); canvas.translate(chunkW, 0); canvas.drawPath(frontPath, frontMountainPaint); canvas.restore(); }
     }
 
@@ -949,7 +1192,12 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         else getCurrentWeb().loadUrl("https://www.google.com/search?q=" + query);
     }
 
-    private TabInfo getTabForWeb(WebView web) { for (TabInfo t : tabs) if (t.webView == web) return t; return null; }
+    private TabInfo getTabForWeb(WebView web) {
+        if (web == null) return null;
+        for (TabInfo t : tabs) if (t.webView == web) return t;
+        return null;
+    }
+
     private void showHomePage() { isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false; disableVideoMode(); etSearchUrl.clearFocus(); etSearchUrl.setText(""); if (quarterFlowerView != null) quarterFlowerView.setUrlText(""); if (homeOverlay != null) { renderHomeShortcuts(); homeOverlay.setVisibility(View.VISIBLE); } updateBackgroundBlur(); }
     private void hideHomePage() { if (homeOverlay != null) homeOverlay.setVisibility(View.GONE); }
     private void openShortcut(String url) { if (url == null || url.trim().isEmpty() || getCurrentWeb() == null) return; hideHomePage(); getCurrentWeb().loadUrl(url); }
@@ -1038,6 +1286,12 @@ public class PrivateBrowserActivity extends AppCompatActivity {
     private void setupModernBackGesture() {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
+                if (isBrowserLocked) {
+                    setEnabled(false);
+                    finish();
+                    overridePendingTransition(0, 0);
+                    return;
+                }
                 if (mCustomView != null) exitFullscreenVideo();
                 else if (tabsOverlay.getVisibility() == View.VISIBLE) { if (tabs.isEmpty()) createNewTab(null, false, true); else { if (currentTabIndex >= tabs.size()) currentTabIndex = Math.max(0, tabs.size() - 1); if (currentTabIndex < 0) currentTabIndex = 0; switchTab(currentTabIndex); } }
                 else if (downloadsOverlay.getVisibility() == View.VISIBLE) { downloadsOverlay.setVisibility(View.GONE); updateBackgroundBlur(); }
@@ -1072,35 +1326,187 @@ public class PrivateBrowserActivity extends AppCompatActivity {
 
     private void exitFullscreenVideo() {
         if (mCustomView == null) return;
-        RelativeLayout root = findViewById(R.id.browserRoot); root.removeView(mFullscreenContainer); mFullscreenContainer = null; mCustomView = null;
+        RelativeLayout root = findViewById(R.id.browserRoot);
+        if (mFullscreenContainer != null) root.removeView(mFullscreenContainer);
+        mFullscreenContainer = null; mCustomView = null;
         if (mCustomViewCallback != null) mCustomViewCallback.onCustomViewHidden(); mCustomViewCallback = null;
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) controller.show(WindowInsetsCompat.Type.systemBars()); else getWindow().getDecorView().setSystemUiVisibility(mOriginalSystemUiVisibility);
         setRequestedOrientation(mOriginalOrientation); ViewCompat.requestApplyInsets(getWindow().getDecorView());
     }
 
-    private WebView getCurrentWeb() { if (tabs.isEmpty() || currentTabIndex < 0 || currentTabIndex >= tabs.size()) return null; return tabs.get(currentTabIndex).webView; }
-    private void createNewTab(String url, boolean isPinned, boolean switchImmediately) { createNewTab(url, isPinned, switchImmediately, null); }
+    // --- TAB LIFECYCLE, HIBERNATION & MEMORY MANAGEMENT ---
+
+    private WebView getCurrentWeb() {
+        if (tabs.isEmpty() || currentTabIndex < 0 || currentTabIndex >= tabs.size()) return null;
+        return tabs.get(currentTabIndex).webView;
+    }
+
+    private void destroyWebViewSafely(WebView web, boolean isRendererDead) {
+        if (web == null) return;
+        try {
+            if (!isRendererDead) {
+                web.stopLoading();
+                web.onPause();
+            }
+            web.removeJavascriptInterface("OwnBrowser");
+            web.removeJavascriptInterface("control");
+            web.setWebChromeClient(null);
+            web.setWebViewClient(null);
+            web.setDownloadListener(null);
+            web.setOnLongClickListener(null);
+            ViewGroup parent = (ViewGroup) web.getParent();
+            if (parent != null) parent.removeView(web);
+            if (!isRendererDead) {
+                web.loadUrl("about:blank");
+            }
+            web.removeAllViews();
+            web.destroy();
+        } catch (Throwable ignored) {}
+    }
+
+    private void pauseTabMedia(WebView web) {
+        if (web == null) return;
+        try {
+            web.evaluateJavascript("(function(){try{var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){try{m[i].pause();}catch(e){}}}catch(e){}})();", null);
+            web.onPause();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void hibernateTab(TabInfo tab, boolean clearPreview) {
+        if (tab == null) return;
+        if (clearPreview) tab.preview = null;
+        if (tab.webView == null) return;
+        try {
+            String liveUrl = tab.webView.getUrl();
+            if (liveUrl != null && !liveUrl.trim().isEmpty()) tab.url = liveUrl;
+            tab.savedStateBase64 = encodeWebViewState(tab.webView);
+        } catch (Throwable ignored) {}
+        WebView dying = tab.webView;
+        tab.webView = null;
+        destroyWebViewSafely(dying, false);
+    }
+
+    private void hibernateAllBackgroundTabs(boolean clearPreviews) {
+        for (int i = 0; i < tabs.size(); i++) {
+            if (i != currentTabIndex) {
+                hibernateTab(tabs.get(i), clearPreviews);
+            }
+        }
+    }
+
+    private void enforceLiveTabLimit() {
+        List<TabInfo> liveBackground = new ArrayList<>();
+        int liveCount = 0;
+        for (int i = 0; i < tabs.size(); i++) {
+            TabInfo t = tabs.get(i);
+            if (t.webView != null) {
+                liveCount++;
+                if (i != currentTabIndex) liveBackground.add(t);
+            }
+        }
+        if (liveCount <= MAX_LIVE_TABS) return;
+
+        // Hibernate least-recently-used background tabs first
+        Collections.sort(liveBackground, (a, b) -> Long.compare(a.lastUsedTime, b.lastUsedTime));
+        int toHibernate = liveCount - MAX_LIVE_TABS;
+        for (int i = 0; i < toHibernate && i < liveBackground.size(); i++) {
+            hibernateTab(liveBackground.get(i), false);
+        }
+    }
+
+    private WebView ensureWebViewForTab(TabInfo info, boolean skipSavedStateRestore) {
+        if (info.webView != null) return info.webView;
+        CustomWebView web = new CustomWebView(this);
+        web.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web.setTag(info.isDesktopMode);
+        setupSuperSecureWebView(web);
+        applyDesktopSettings(web, info.isDesktopMode);
+        info.webView = web;
+        webViewContainer.addView(web);
+
+        boolean restored = false;
+        if (!skipSavedStateRestore && info.savedStateBase64 != null) {
+            restored = restoreWebViewState(web, info.savedStateBase64);
+        }
+        if (!restored) {
+            String targetUrl = (info.url != null && !info.url.trim().isEmpty()) ? info.url : "about:blank";
+            web.loadUrl(targetUrl);
+        }
+        return web;
+    }
+
+    private void createNewTab(String url, boolean isPinned, boolean switchImmediately) {
+        createNewTab(url, isPinned, switchImmediately, null);
+    }
 
     private void createNewTab(String url, boolean isPinned, boolean switchImmediately, String stateBase64) {
         captureCurrentTabPreview();
-        TabInfo info = new TabInfo(); info.webView = new CustomWebView(this);
-        info.webView.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)); info.webView.setTag(false); info.isPinned = isPinned;
-        setupSuperSecureWebView(info.webView); tabs.add(info); updateTabIconCount(); webViewContainer.addView(info.webView);
-        boolean restored = false;
-        if (stateBase64 != null) { restored = restoreWebViewState(info.webView, stateBase64); if (restored) info.savedStateBase64 = stateBase64; }
-        if (!restored) { if (url != null && !url.isEmpty() && !url.equals("about:blank")) info.webView.loadUrl(url); else info.webView.loadUrl("about:blank"); }
-        if (switchImmediately) switchTab(tabs.size() - 1); else info.webView.setVisibility(View.GONE);
+        TabInfo info = new TabInfo();
+        info.url = (url != null && !url.trim().isEmpty()) ? url : "about:blank";
+        info.isPinned = isPinned;
+        info.savedStateBase64 = stateBase64;
+        info.lastUsedTime = System.currentTimeMillis();
+        tabs.add(info);
+        updateTabIconCount();
+
+        if (switchImmediately) {
+            switchTab(tabs.size() - 1);
+        } else {
+            // Keep background tabs hibernated until the user actually switches to them
+            scheduleSaveSession();
+        }
     }
 
     private void switchTab(int index) {
         if (index < 0 || index >= tabs.size()) return;
-        stopAutoActions(); isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false; disableVideoMode();
-        currentTabIndex = index; etSearchUrl.clearFocus();
-        for (int i = 0; i < tabs.size(); i++) tabs.get(i).webView.setVisibility(i == currentTabIndex ? View.VISIBLE : View.GONE);
-        WebView current = getCurrentWeb();
-        if (current != null) { updateUrlBar(current, current.getUrl()); injectVideoDetector(current); applyMagnifyToWebView(current); }
-        tabsOverlay.setVisibility(View.GONE); updateBackgroundBlur();
+        stopAutoActions();
+        isVideoCurrentlyPlaying = false;
+        isVideoCurrentlyMuted = false;
+        disableVideoMode();
+
+        // Pause previously active tab's video/JS timers
+        WebView previousWeb = getCurrentWeb();
+        currentTabIndex = index;
+        etSearchUrl.clearFocus();
+
+        TabInfo target = tabs.get(currentTabIndex);
+        target.lastUsedTime = System.currentTimeMillis();
+
+        // Inflate WebView lazily if this tab was hibernated
+        WebView current = ensureWebViewForTab(target, false);
+
+        for (int i = 0; i < tabs.size(); i++) {
+            WebView w = tabs.get(i).webView;
+            if (w == null) continue;
+            if (i == currentTabIndex) {
+                w.setVisibility(View.VISIBLE);
+                w.onResume();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                }
+            } else {
+                if (w == previousWeb || w.getVisibility() == View.VISIBLE) {
+                    pauseTabMedia(w);
+                }
+                w.setVisibility(View.GONE);
+            }
+        }
+
+        // Enforce live WebView cap so opening 10-50 tabs never exhausts RAM
+        enforceLiveTabLimit();
+
+        if (current != null) {
+            String displayUrl = (current.getUrl() != null && !current.getUrl().isEmpty()) ? current.getUrl() : target.url;
+            updateUrlBar(current, displayUrl);
+            injectVideoDetector(current);
+            applyMagnifyToWebView(current);
+        }
+        tabsOverlay.setVisibility(View.GONE);
+        updateBackgroundBlur();
     }
 
     private void closeTabAnimated(TabInfo closingInfo, View cardView) {
@@ -1110,17 +1516,41 @@ public class PrivateBrowserActivity extends AppCompatActivity {
 
     private void closeTabBackend(int index) {
         if (index < 0 || index >= tabs.size()) return;
-        TabInfo closing = tabs.get(index); closing.webView.setWebChromeClient(null); closing.webView.setWebViewClient(null); webViewContainer.removeView(closing.webView); closing.webView.clearHistory(); closing.webView.loadUrl("about:blank"); closing.webView.removeAllViews();
-        WebView dyingWeb = closing.webView; new Handler(Looper.getMainLooper()).postDelayed(() -> { try { dyingWeb.destroy(); } catch (Exception ignored) {} }, 500);
-        closing.preview = null; tabs.remove(index);
-        if (index < currentTabIndex) currentTabIndex--; else if (index == currentTabIndex && currentTabIndex >= tabs.size()) currentTabIndex = Math.max(0, tabs.size() - 1);
-        updateTabIconCount(); saveSession();
+        TabInfo closing = tabs.get(index);
+        if (closing.webView != null) {
+            WebView dyingWeb = closing.webView;
+            closing.webView = null;
+            destroyWebViewSafely(dyingWeb, false);
+        }
+        closing.preview = null;
+        tabs.remove(index);
+        if (index < currentTabIndex) currentTabIndex--;
+        else if (index == currentTabIndex && currentTabIndex >= tabs.size()) currentTabIndex = Math.max(0, tabs.size() - 1);
+        updateTabIconCount();
+        saveSession(false);
         TransitionManager.beginDelayedTransition(tabsGrid, new android.transition.ChangeBounds().setDuration(300));
         if (tabs.isEmpty()) createNewTab(null, false, false);
         renderVisualTabsGrid();
     }
 
-    private void captureCurrentTabPreview() { if (tabs.isEmpty() || currentTabIndex >= tabs.size()) return; TabInfo current = tabs.get(currentTabIndex); if (current.webView.getWidth() > 0 && current.webView.getHeight() > 0) { try { Bitmap bmp = Bitmap.createBitmap(current.webView.getWidth(), current.webView.getHeight(), Bitmap.Config.RGB_565); Canvas c = new Canvas(bmp); current.webView.draw(c); if (current.preview != null) current.preview.recycle(); current.preview = Bitmap.createScaledBitmap(bmp, 300, 500, true); bmp.recycle(); } catch (OutOfMemoryError ignored) {} } }
+    // Draws directly into a small scaled bitmap (~240 KB) instead of allocating a full-screen 5+ MB bitmap
+    private void captureCurrentTabPreview() {
+        if (tabs.isEmpty() || currentTabIndex < 0 || currentTabIndex >= tabs.size()) return;
+        TabInfo current = tabs.get(currentTabIndex);
+        if (current.webView == null) return;
+        int w = current.webView.getWidth(), h = current.webView.getHeight();
+        if (w <= 0 || h <= 0) return;
+        try {
+            int targetW = 240, targetH = 400;
+            Bitmap thumb = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565);
+            Canvas c = new Canvas(thumb);
+            float scale = Math.max((float) targetW / w, (float) targetH / h);
+            c.scale(scale, scale);
+            current.webView.draw(c);
+            current.preview = thumb;
+        } catch (Throwable ignored) {}
+    }
+
     private void openVisualTabSwitcher() { etSearchUrl.clearFocus(); captureCurrentTabPreview(); renderVisualTabsGrid(); tabsOverlay.setVisibility(View.VISIBLE); updateBackgroundBlur(); }
 
     private void renderVisualTabsGrid() {
@@ -1140,7 +1570,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
             LinearLayout header = new LinearLayout(this); header.setOrientation(LinearLayout.HORIZONTAL); header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(dp(4), 0, dp(4), dp(6));
             int headerTextColor = (index == currentTabIndex) ? Color.parseColor("#FFFFFF") : textColor;
             PinView pinToggle = new PinView(this); LinearLayout.LayoutParams pinParams = new LinearLayout.LayoutParams(dp(28), dp(28)); pinParams.setMargins(0, 0, dp(8), 0); pinToggle.setLayoutParams(pinParams); pinToggle.setPinnedState(info.isPinned, headerTextColor);
-            pinToggle.setOnClickListener(v -> { info.isPinned = !info.isPinned; sortTabsByPinStatus(); saveSession(); renderVisualTabsGrid(); });
+            pinToggle.setOnClickListener(v -> { info.isPinned = !info.isPinned; sortTabsByPinStatus(); scheduleSaveSession(); renderVisualTabsGrid(); });
 
             TextView title = new TextView(this); title.setText(info.title); title.setTextColor(headerTextColor); title.setTextSize(13f); title.setTypeface(null, Typeface.BOLD); title.setSingleLine(true); title.setEllipsize(TextUtils.TruncateAt.END); title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             ImageView close = new ImageView(this); close.setImageResource(R.drawable.ic_rounded_close); LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(dp(28), dp(28)); closeParams.setMargins(dp(10), 0, 0, 0); close.setLayoutParams(closeParams); close.setColorFilter(headerTextColor); close.setPadding(dp(6), dp(6), dp(6), dp(6)); close.setOnClickListener(v -> closeTabAnimated(info, outerCard));
@@ -1149,7 +1579,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
             View separator = new View(this); LinearLayout.LayoutParams sepParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)); sepParams.setMargins(dp(2), 0, dp(2), dp(6)); separator.setLayoutParams(sepParams); separator.setBackgroundColor(separatorColor);
             ImageView preview = new ImageView(this); preview.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160))); preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
             GradientDrawable innerGd = new GradientDrawable(); innerGd.setColor(innerBg); innerGd.setCornerRadius(dp(10)); preview.setBackground(innerGd); preview.setClipToOutline(true);
-            if (info.preview != null) preview.setImageBitmap(info.preview);
+            if (info.preview != null && !info.preview.isRecycled()) preview.setImageBitmap(info.preview);
 
             outerCard.addView(header); outerCard.addView(separator); outerCard.addView(preview);
             outerCard.setOnClickListener(v -> switchTab((int) outerCard.getTag()));
@@ -1161,7 +1591,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
                     case DragEvent.ACTION_DRAG_EXITED: case DragEvent.ACTION_DRAG_ENDED: v.setScaleX(1.0f); v.setScaleY(1.0f); return true;
                     case DragEvent.ACTION_DROP:
                         v.setScaleX(1.0f); v.setScaleY(1.0f); View draggedView = (View) event.getLocalState();
-                        if (draggedView != null && draggedView != v) { int fromIdx = (int) draggedView.getTag(), toIdx = (int) v.getTag(); if (fromIdx >= 0 && fromIdx < tabs.size() && toIdx >= 0 && toIdx < tabs.size()) { TabInfo moved = tabs.remove(fromIdx); tabs.add(toIdx, moved); sortTabsByPinStatus(); saveSession(); new Handler(Looper.getMainLooper()).post(this::renderVisualTabsGrid); } }
+                        if (draggedView != null && draggedView != v) { int fromIdx = (int) draggedView.getTag(), toIdx = (int) v.getTag(); if (fromIdx >= 0 && fromIdx < tabs.size() && toIdx >= 0 && toIdx < tabs.size()) { TabInfo moved = tabs.remove(fromIdx); tabs.add(toIdx, moved); sortTabsByPinStatus(); scheduleSaveSession(); mainHandler.post(this::renderVisualTabsGrid); } }
                         return true;
                 } return false;
             });
@@ -1251,12 +1681,869 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         TextView tvMagnify = createMenuItem(isMagnifyEnabled ? "Magnify: ON" : "Magnify", R.drawable.ic_zoom_in, isMagnifyEnabled ? accentColor : textColor); tvMagnify.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::toggleMagnifyMode));
         TextView tvVideoControl = createMenuItem(isVideoControlEnabled ? "Video Control: ON" : "Video Control: OFF", R.drawable.ic_video_settings, isVideoControlEnabled ? accentColor : textColor); tvVideoControl.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::toggleVideoControlMode));
         TextView tvCustomize = createMenuItem("Customize Bar", R.drawable.ic_dashboard_customize_24, textColor); tvCustomize.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::showCustomizeBarDialog));
+        TextView tvBrowserLock = createMenuItem(isLockEnabled ? "Browser Lock: ON" : "Browser Lock", android.R.drawable.ic_lock_lock, isLockEnabled ? accentColor : textColor); tvBrowserLock.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::showBrowserLockSettingsDialog));
         TextView tvDownloads = createMenuItem("Downloads", android.R.drawable.stat_sys_download, textColor); tvDownloads.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::openVisualDownloadsManager));
         TextView tvNewTab = createMenuItem("New Tab", R.drawable.ic_newtab, textColor); tvNewTab.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, () -> createNewTab(null, false, true)));
         TextView tvWipeData = createMenuItem("Delete All Data", android.R.drawable.ic_menu_delete, Color.parseColor("#FF3B30")); tvWipeData.setOnClickListener(v -> executeLiquidDismiss(popupWindow[0], menuLayout, this::showWipeDataConfirmation));
 
-        menuLayout.addView(tvHome); menuLayout.addView(tvReload); menuLayout.addView(tvDesktop); menuLayout.addView(tvMagnify); menuLayout.addView(tvVideoControl); menuLayout.addView(tvCustomize); menuLayout.addView(tvDownloads); menuLayout.addView(tvNewTab); menuLayout.addView(tvWipeData);
+        menuLayout.addView(tvHome); menuLayout.addView(tvReload); menuLayout.addView(tvDesktop); menuLayout.addView(tvMagnify); menuLayout.addView(tvVideoControl); menuLayout.addView(tvCustomize); menuLayout.addView(tvBrowserLock); menuLayout.addView(tvDownloads); menuLayout.addView(tvNewTab); menuLayout.addView(tvWipeData);
         showAnchoredLiquidPopup(anchor, menuLayout, popupWindow);
+    }
+
+    // --- BROWSER LOCK & UNLOCK (PIN + FINGERPRINT) ---
+
+    private boolean hasValidStoredPin() {
+        String hash = browserPrefs.getString(PREF_LOCK_PIN_HASH, null);
+        return hash != null && !hash.isEmpty();
+    }
+
+    private String hashPin(String pin) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(("OWN_BROWSER_PIN_V1:" + pin).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format(Locale.US, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(("OWN_BROWSER_PIN_V1:" + pin).hashCode());
+        }
+    }
+
+    private boolean verifyPin(String candidatePin) {
+        if (candidatePin == null || candidatePin.isEmpty()) return false;
+        String storedHash = browserPrefs.getString(PREF_LOCK_PIN_HASH, null);
+        return storedHash != null && storedHash.equals(hashPin(candidatePin));
+    }
+
+    private boolean isFingerprintAvailable() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                BiometricManager bm = getSystemService(BiometricManager.class);
+                return bm != null && bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                BiometricManager bm = getSystemService(BiometricManager.class);
+                return bm != null && bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                FingerprintManager fm = (FingerprintManager) getSystemService(Context.FINGERPRINT_SERVICE);
+                return fm != null && fm.isHardwareDetected() && fm.hasEnrolledFingerprints();
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private void cancelActiveBiometricPrompt() {
+        if (biometricCancellationSignal != null) {
+            try { biometricCancellationSignal.cancel(); } catch (Throwable ignored) {}
+            biometricCancellationSignal = null;
+        }
+        if (legacyFingerprintDialog != null) {
+            try { if (legacyFingerprintDialog.isShowing()) legacyFingerprintDialog.dismiss(); } catch (Throwable ignored) {}
+            legacyFingerprintDialog = null;
+        }
+    }
+
+    private void triggerBiometricPrompt(String title, String subtitle, Runnable onSuccess, Runnable onFallbackToPin) {
+        if (!isFingerprintAvailable() || isFinishing() || isDestroyed()) {
+            if (onFallbackToPin != null) onFallbackToPin.run();
+            return;
+        }
+        cancelActiveBiometricPrompt();
+        biometricCancellationSignal = new CancellationSignal();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                BiometricPrompt.Builder builder = new BiometricPrompt.Builder(this)
+                        .setTitle(title)
+                        .setSubtitle(subtitle)
+                        .setNegativeButton("Use PIN", getMainExecutor(), (dialog, which) -> {
+                            biometricCancellationSignal = null;
+                            if (onFallbackToPin != null) onFallbackToPin.run();
+                        });
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    builder.setConfirmationRequired(false);
+                }
+                BiometricPrompt prompt = builder.build();
+                prompt.authenticate(biometricCancellationSignal, getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        biometricCancellationSignal = null;
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed() && onSuccess != null) onSuccess.run();
+                        });
+                    }
+                    @Override public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        biometricCancellationSignal = null;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                                    && errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                                    && errString != null && errString.length() > 0) {
+                                Toast.makeText(PrivateBrowserActivity.this, errString, Toast.LENGTH_SHORT).show();
+                            }
+                            if (onFallbackToPin != null) onFallbackToPin.run();
+                        });
+                    }
+                });
+            } catch (Throwable e) {
+                biometricCancellationSignal = null;
+                if (onFallbackToPin != null) onFallbackToPin.run();
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                FingerprintManager fm = (FingerprintManager) getSystemService(Context.FINGERPRINT_SERVICE);
+                if (fm == null) { if (onFallbackToPin != null) onFallbackToPin.run(); return; }
+                int dialogStyle = isDarkTheme ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+                AlertDialog.Builder b = new AlertDialog.Builder(this, dialogStyle);
+                b.setTitle(title);
+                b.setMessage(subtitle + "\n\nTouch the fingerprint sensor.");
+                b.setNegativeButton("Use PIN", (dialog, which) -> {
+                    cancelActiveBiometricPrompt();
+                    if (onFallbackToPin != null) onFallbackToPin.run();
+                });
+                b.setOnCancelListener(dialog -> {
+                    cancelActiveBiometricPrompt();
+                    if (onFallbackToPin != null) onFallbackToPin.run();
+                });
+                legacyFingerprintDialog = b.create();
+                legacyFingerprintDialog.setOnShowListener(d -> styleDialogButtons(legacyFingerprintDialog));
+                legacyFingerprintDialog.show();
+
+                fm.authenticate(null, biometricCancellationSignal, 0, new FingerprintManager.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(FingerprintManager.AuthenticationResult result) {
+                        runOnUiThread(() -> {
+                            cancelActiveBiometricPrompt();
+                            if (!isFinishing() && !isDestroyed() && onSuccess != null) onSuccess.run();
+                        });
+                    }
+                    @Override public void onAuthenticationFailed() {
+                        runOnUiThread(() -> Toast.makeText(PrivateBrowserActivity.this, "Fingerprint not recognized", Toast.LENGTH_SHORT).show());
+                    }
+                    @Override public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        runOnUiThread(() -> {
+                            if (errorCode != FingerprintManager.FINGERPRINT_ERROR_CANCELED && errString != null) {
+                                Toast.makeText(PrivateBrowserActivity.this, errString, Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    }
+                }, null);
+            } catch (Throwable e) {
+                cancelActiveBiometricPrompt();
+                if (onFallbackToPin != null) onFallbackToPin.run();
+            }
+        }
+    }
+
+    private void showBrowserLockSettingsDialog() {
+        if (!isLockEnabled || !hasValidStoredPin()) {
+            showSetupPinDialog(false);
+            return;
+        }
+        int dialogStyle = isDarkTheme ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        String fpOption = isFingerprintLockEnabled ? "Fingerprint Unlock: ON (Tap to Disable)" : "Fingerprint Unlock: OFF (Tap to Enable)";
+        String[] options = {"Lock Browser Now", fpOption, "Change PIN", "Turn Off Browser Lock"};
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, dialogStyle);
+        builder.setTitle("Browser Lock Settings");
+        builder.setItems(options, (dialog, which) -> {
+            if (which == 0) {
+                lockBrowser(true);
+            } else if (which == 1) {
+                if (isFingerprintLockEnabled) {
+                    isFingerprintLockEnabled = false;
+                    browserPrefs.edit().putBoolean(PREF_LOCK_FINGERPRINT_ENABLED, false).apply();
+                    Toast.makeText(this, "Fingerprint Unlock Disabled", Toast.LENGTH_SHORT).show();
+                } else {
+                    if (!isFingerprintAvailable()) {
+                        Toast.makeText(this, "No fingerprint enrolled in device settings.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    triggerBiometricPrompt("Enable Fingerprint Unlock", "Verify your fingerprint to enable", () -> {
+                        isFingerprintLockEnabled = true;
+                        browserPrefs.edit().putBoolean(PREF_LOCK_FINGERPRINT_ENABLED, true).apply();
+                        Toast.makeText(this, "Fingerprint Unlock Enabled", Toast.LENGTH_SHORT).show();
+                    }, null);
+                }
+            } else if (which == 2) {
+                verifyIdentityForSettings("Verify to Change PIN", () -> showSetupPinDialog(true));
+            } else if (which == 3) {
+                verifyIdentityForSettings("Verify to Turn Off Lock", this::disableBrowserLock);
+            }
+        });
+        builder.setNegativeButton("Close", null);
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> styleDialogButtons(dialog));
+        dialog.show();
+    }
+
+    private void showSetupPinDialog(boolean isChangingPin) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(18);
+        form.setPadding(pad, dp(10), pad, dp(4));
+
+        InputFilter[] pinFilters = new InputFilter[]{new InputFilter.LengthFilter(6)};
+        int pinInputType = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+
+        EditText etPin = new EditText(this);
+        etPin.setHint(isChangingPin ? "New PIN (4–6 digits)" : "Create PIN (4–6 digits)");
+        etPin.setSingleLine(true);
+        etPin.setInputType(pinInputType);
+        etPin.setFilters(pinFilters);
+
+        EditText etConfirm = new EditText(this);
+        etConfirm.setHint("Confirm PIN");
+        etConfirm.setSingleLine(true);
+        etConfirm.setInputType(pinInputType);
+        etConfirm.setFilters(pinFilters);
+
+        form.addView(etPin, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams confP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        confP.topMargin = dp(8);
+        form.addView(etConfirm, confP);
+
+        boolean fpSupported = isFingerprintAvailable();
+        CheckBox cbFingerprint = new CheckBox(this);
+        cbFingerprint.setText(fpSupported ? "Enable Fingerprint Unlock" : "Fingerprint Unlock (Not enrolled on device)");
+        cbFingerprint.setEnabled(fpSupported);
+        cbFingerprint.setChecked(fpSupported && (isChangingPin ? isFingerprintLockEnabled : true));
+        int cbTextColor = isDarkTheme ? Color.WHITE : Color.BLACK;
+        cbFingerprint.setTextColor(fpSupported ? cbTextColor : Color.GRAY);
+        LinearLayout.LayoutParams cbP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cbP.topMargin = dp(12);
+        form.addView(cbFingerprint, cbP);
+
+        int dialogStyle = isDarkTheme ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, dialogStyle);
+        builder.setTitle(isChangingPin ? "Change Browser PIN" : "Set Up Browser Lock");
+        builder.setView(form);
+        builder.setPositiveButton("Save", null);
+        builder.setNegativeButton("Cancel", null);
+
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> {
+            styleDialogButtons(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String pin = etPin.getText().toString().trim();
+                String confirm = etConfirm.getText().toString().trim();
+                if (pin.length() < 4 || pin.length() > 6) {
+                    etPin.setError("Enter 4 to 6 digits");
+                    return;
+                }
+                if (!pin.equals(confirm)) {
+                    etConfirm.setError("PINs do not match");
+                    return;
+                }
+                boolean enableFp = fpSupported && cbFingerprint.isChecked();
+                browserPrefs.edit()
+                        .putBoolean(PREF_LOCK_ENABLED, true)
+                        .putString(PREF_LOCK_PIN_HASH, hashPin(pin))
+                        .putInt(PREF_LOCK_PIN_LENGTH, pin.length())
+                        .putBoolean(PREF_LOCK_FINGERPRINT_ENABLED, enableFp)
+                        .apply();
+                isLockEnabled = true;
+                isFingerprintLockEnabled = enableFp;
+                dialog.dismiss();
+                Toast.makeText(this, isChangingPin ? "Browser PIN Updated" : (enableFp ? "Browser Lock Enabled (PIN + Fingerprint)" : "Browser Lock Enabled (PIN)"), Toast.LENGTH_SHORT).show();
+            });
+        });
+        dialog.show();
+    }
+
+    private void verifyIdentityForSettings(String title, Runnable onVerified) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(10), dp(18), dp(4));
+
+        EditText etPin = new EditText(this);
+        etPin.setHint("Enter current PIN");
+        etPin.setSingleLine(true);
+        etPin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        etPin.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
+        form.addView(etPin, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        int dialogStyle = isDarkTheme ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, dialogStyle);
+        builder.setTitle(title);
+        builder.setView(form);
+        builder.setPositiveButton("Verify", null);
+        builder.setNegativeButton("Cancel", null);
+        boolean canUseFp = isFingerprintLockEnabled && isFingerprintAvailable();
+        if (canUseFp) builder.setNeutralButton("Use Fingerprint", null);
+
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> {
+            styleDialogButtons(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                if (verifyPin(etPin.getText().toString().trim())) {
+                    dialog.dismiss();
+                    if (onVerified != null) onVerified.run();
+                } else {
+                    etPin.setError("Incorrect PIN");
+                    etPin.setText("");
+                }
+            });
+            if (canUseFp && dialog.getButton(AlertDialog.BUTTON_NEUTRAL) != null) {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                        triggerBiometricPrompt(title, "Verify with fingerprint", () -> {
+                            if (dialog.isShowing()) dialog.dismiss();
+                            if (onVerified != null) onVerified.run();
+                        }, null)
+                );
+            }
+        });
+        dialog.show();
+    }
+
+    private void disableBrowserLock() {
+        isLockEnabled = false;
+        isFingerprintLockEnabled = false;
+        isBrowserLocked = false;
+        browserPrefs.edit()
+                .putBoolean(PREF_LOCK_ENABLED, false)
+                .putBoolean(PREF_LOCK_FINGERPRINT_ENABLED, false)
+                .remove(PREF_LOCK_PIN_HASH)
+                .remove(PREF_LOCK_PIN_LENGTH)
+                .apply();
+        Toast.makeText(this, "Browser Lock Turned Off", Toast.LENGTH_SHORT).show();
+    }
+
+    private void lockBrowser(boolean promptBiometric) {
+        if (!isLockEnabled || !hasValidStoredPin()) return;
+        isBrowserLocked = true;
+        shouldPromptBiometricOnResume = false;
+        showLockOverlay(promptBiometric);
+    }
+
+    private void unlockBrowser() {
+        cancelActiveBiometricPrompt();
+        isBrowserLocked = false;
+        shouldPromptBiometricOnResume = false;
+
+        if (lockOverlay != null) {
+            ViewGroup closingOverlay = lockOverlay;
+            lockOverlay = null;
+            closingOverlay.animate().alpha(0f).setDuration(220).setInterpolator(new AccelerateDecelerateInterpolator()).withEndAction(() -> {
+                ViewGroup parent = (ViewGroup) closingOverlay.getParent();
+                if (parent != null) parent.removeView(closingOverlay);
+            }).start();
+        }
+
+        if (!isBrowserLoaded) {
+            loadBrowserState();
+        } else {
+            WebView cur = getCurrentWeb();
+            if (cur != null) cur.onResume();
+        }
+
+        if (pendingExternalUrl != null) {
+            String urlToOpen = pendingExternalUrl;
+            pendingExternalUrl = null;
+            createNewTab(urlToOpen, false, true);
+        }
+    }
+
+    private void showLockOverlay(boolean autoPromptBiometric) {
+        ViewGroup rootLayout = findViewById(R.id.browserRoot);
+        if (rootLayout == null) return;
+
+        // Pause playback and hide keyboard while locked
+        stopAutoActions();
+        WebView curWeb = getCurrentWeb();
+        if (curWeb != null) pauseTabMedia(curWeb);
+        if (etSearchUrl != null) {
+            etSearchUrl.clearFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(etSearchUrl.getWindowToken(), 0);
+        }
+
+        if (lockOverlay == null) {
+            lockOverlay = buildLockOverlayView();
+            rootLayout.addView(lockOverlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            lockOverlay.setVisibility(View.VISIBLE);
+            lockOverlay.setAlpha(1f);
+            lockOverlay.bringToFront();
+        }
+
+        if (autoPromptBiometric && isFingerprintLockEnabled && isFingerprintAvailable()) {
+            mainHandler.postDelayed(() -> {
+                if (isBrowserLocked && !isFinishing() && !isDestroyed()) {
+                    triggerBiometricPrompt("Unlock Browser", "Use your fingerprint to unlock", this::unlockBrowser, null);
+                }
+            }, 150);
+        }
+    }
+
+    private Drawable createTactileCircleBg(int fillColor, int strokeColor, int rippleColor) {
+        GradientDrawable content = new GradientDrawable();
+        content.setShape(GradientDrawable.OVAL);
+        content.setColor(fillColor);
+        if (strokeColor != Color.TRANSPARENT) {
+            content.setStroke(dp(1), strokeColor);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(Color.WHITE);
+            return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+        }
+        return content;
+    }
+
+    private ViewGroup buildLockOverlayView() {
+        final int bgColor = (themeState == 0) ? Color.parseColor("#F8F9FC") : (themeState == 1 ? Color.parseColor("#141416") : Color.parseColor("#000000"));
+        final int keyBgColor = (themeState == 0) ? Color.parseColor("#FFFFFF") : (themeState == 1 ? Color.parseColor("#222226") : Color.parseColor("#141416"));
+        final int keyStrokeColor = (themeState == 0) ? Color.parseColor("#E3E5EC") : (themeState == 1 ? Color.parseColor("#323238") : Color.parseColor("#26262A"));
+        final int textColor = (themeState == 0) ? Color.parseColor("#111318") : Color.parseColor("#F5F5F7");
+        final int subTextColor = (themeState == 0) ? Color.parseColor("#6E7380") : Color.parseColor("#8E8E93");
+        final int subKeyLabelColor = (themeState == 0) ? Color.parseColor("#8C92A0") : Color.parseColor("#7A7A80");
+        final int accentColor = isDarkTheme ? Color.parseColor("#FFB59F") : Color.parseColor("#6750A4");
+        final int accentSoftBg = isDarkTheme ? Color.argb(34, 255, 181, 159) : Color.argb(26, 103, 80, 164);
+        final int accentSoftStroke = isDarkTheme ? Color.argb(95, 255, 181, 159) : Color.argb(85, 103, 80, 164);
+        final int rippleColor = isDarkTheme ? Color.argb(46, 255, 255, 255) : Color.argb(28, 0, 0, 0);
+        final int accentRippleColor = isDarkTheme ? Color.argb(64, 255, 181, 159) : Color.argb(45, 103, 80, 164);
+        final int dotEmptyStroke = (themeState == 0) ? Color.parseColor("#C5C9D4") : Color.parseColor("#48484E");
+        final int errorColor = Color.parseColor("#FF453A");
+        final int successColor = Color.parseColor("#34C759");
+
+        final int pinLength = Math.max(4, Math.min(6, browserPrefs.getInt(PREF_LOCK_PIN_LENGTH, 4)));
+        final StringBuilder enteredPin = new StringBuilder();
+        final boolean showFpButton = isFingerprintLockEnabled && isFingerprintAvailable();
+
+        // Full-screen root with subtle top ambient radial glow
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(bgColor);
+        root.setClickable(true);
+        root.setFocusable(true);
+
+        LockAuraBgView auraBg = new LockAuraBgView(this, accentColor, isDarkTheme);
+        root.addView(auraBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setVerticalScrollBarEnabled(false);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        root.addView(scrollView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setGravity(Gravity.CENTER);
+        container.setPadding(dp(24), dp(36), dp(24), dp(36));
+        scrollView.addView(container, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Premium Layered Lock Emblem
+        LockBadgeView lockBadge = new LockBadgeView(this, accentColor, keyBgColor, accentSoftBg, accentSoftStroke);
+        LinearLayout.LayoutParams badgeP = new LinearLayout.LayoutParams(dp(80), dp(80));
+        badgeP.gravity = Gravity.CENTER_HORIZONTAL;
+        badgeP.bottomMargin = dp(18);
+        container.addView(lockBadge, badgeP);
+
+        // Clean Title ("Browser Locked")
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("Browser Locked");
+        tvTitle.setTextColor(textColor);
+        tvTitle.setTextSize(23f);
+        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) tvTitle.setLetterSpacing(-0.02f);
+        tvTitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleP.gravity = Gravity.CENTER_HORIZONTAL;
+        container.addView(tvTitle, titleP);
+
+        // Subtitle
+        TextView tvStatus = new TextView(this);
+        tvStatus.setText(showFpButton ? "Enter PIN or use Fingerprint" : "Enter PIN to unlock");
+        tvStatus.setTextColor(subTextColor);
+        tvStatus.setTextSize(13.5f);
+        tvStatus.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams statusP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusP.gravity = Gravity.CENTER_HORIZONTAL;
+        statusP.topMargin = dp(6);
+        statusP.bottomMargin = dp(26);
+        container.addView(tvStatus, statusP);
+
+        // Refined PIN Indicator Dots (hollow rings that pop into solid accent dots)
+        LinearLayout dotsRow = new LinearLayout(this);
+        dotsRow.setOrientation(LinearLayout.HORIZONTAL);
+        dotsRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dotsP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dotsP.gravity = Gravity.CENTER_HORIZONTAL;
+        dotsP.bottomMargin = dp(34);
+        container.addView(dotsRow, dotsP);
+
+        final View[] dotViews = new View[pinLength];
+        for (int i = 0; i < pinLength; i++) {
+            View dot = new View(this);
+            LinearLayout.LayoutParams dpItem = new LinearLayout.LayoutParams(dp(13), dp(13));
+            dpItem.setMargins(dp(9), dp(4), dp(9), dp(4));
+            GradientDrawable dotGd = new GradientDrawable();
+            dotGd.setShape(GradientDrawable.OVAL);
+            dotGd.setColor(Color.TRANSPARENT);
+            dotGd.setStroke(dp(1.8f), dotEmptyStroke);
+            dot.setBackground(dotGd);
+            dotViews[i] = dot;
+            dotsRow.addView(dot, dpItem);
+        }
+
+        // Perfectly Centered 3x4 Keypad using centered LinearLayout rows (immune to GridLayout left-shift)
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int keySize = Math.max(dp(60), Math.min(dp(74), (screenW - dp(104)) / 3));
+        int keyGapH = dp(18);
+        int keyGapV = dp(14);
+
+        LinearLayout keypadColumn = new LinearLayout(this);
+        keypadColumn.setOrientation(LinearLayout.VERTICAL);
+        keypadColumn.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams keypadColP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        keypadColP.gravity = Gravity.CENTER_HORIZONTAL;
+        container.addView(keypadColumn, keypadColP);
+
+        final FrameLayout[] delBtnRef = new FrameLayout[1];
+
+        Runnable refreshDots = () -> {
+            int len = enteredPin.length();
+            for (int i = 0; i < pinLength; i++) {
+                GradientDrawable d = (GradientDrawable) dotViews[i].getBackground();
+                if (i < len) {
+                    d.setColor(accentColor);
+                    d.setStroke(0, Color.TRANSPARENT);
+                } else {
+                    d.setColor(Color.TRANSPARENT);
+                    d.setStroke(dp(1.8f), dotEmptyStroke);
+                    dotViews[i].setScaleX(1f);
+                    dotViews[i].setScaleY(1f);
+                }
+            }
+            if (delBtnRef[0] != null) {
+                delBtnRef[0].animate().alpha(len > 0 ? 1f : 0.32f).setDuration(140).start();
+            }
+        };
+
+        String[][] rows = {
+                {"1", "2", "3"},
+                {"4", "5", "6"},
+                {"7", "8", "9"},
+                {"FP", "0", "DEL"}
+        };
+        String[][] subLabels = {
+                {"", "ABC", "DEF"},
+                {"GHI", "JKL", "MNO"},
+                {"PQRS", "TUV", "WXYZ"},
+                {"", "", ""}
+        };
+
+        for (int r = 0; r < rows.length; r++) {
+            LinearLayout rowLayout = new LinearLayout(this);
+            rowLayout.setOrientation(LinearLayout.HORIZONTAL);
+            rowLayout.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams rowP = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowP.gravity = Gravity.CENTER_HORIZONTAL;
+            if (r > 0) rowP.topMargin = keyGapV;
+            keypadColumn.addView(rowLayout, rowP);
+
+            for (int c = 0; c < 3; c++) {
+                final String key = rows[r][c];
+                final String sub = subLabels[r][c];
+
+                FrameLayout keyBtn = new FrameLayout(this);
+                LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(keySize, keySize);
+                if (c > 0) kp.leftMargin = keyGapH;
+                keyBtn.setLayoutParams(kp);
+
+                if ("FP".equals(key)) {
+                    if (showFpButton) {
+                        keyBtn.setBackground(createTactileCircleBg(accentSoftBg, accentSoftStroke, accentRippleColor));
+                        FingerprintGlyphView fpView = new FingerprintGlyphView(this, accentColor);
+                        keyBtn.addView(fpView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                        keyBtn.setOnClickListener(v -> {
+                            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(60).withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(100).start()).start();
+                            triggerBiometricPrompt("Unlock Browser", "Use your fingerprint to unlock", this::unlockBrowser, null);
+                        });
+                    } else {
+                        keyBtn.setVisibility(View.INVISIBLE);
+                    }
+                } else if ("DEL".equals(key)) {
+                    delBtnRef[0] = keyBtn;
+                    keyBtn.setAlpha(0.32f);
+                    keyBtn.setBackground(createTactileCircleBg(Color.TRANSPARENT, Color.TRANSPARENT, rippleColor));
+                    BackspaceGlyphView delView = new BackspaceGlyphView(this, textColor);
+                    keyBtn.addView(delView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    keyBtn.setOnClickListener(v -> {
+                        if (enteredPin.length() > 0) {
+                            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            v.animate().scaleX(0.90f).scaleY(0.90f).setDuration(55).withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(90).start()).start();
+                            enteredPin.deleteCharAt(enteredPin.length() - 1);
+                            refreshDots.run();
+                            tvStatus.setText(showFpButton ? "Enter PIN or use Fingerprint" : "Enter PIN to unlock");
+                            tvStatus.setTextColor(subTextColor);
+                        }
+                    });
+                } else {
+                    keyBtn.setBackground(createTactileCircleBg(keyBgColor, keyStrokeColor, rippleColor));
+
+                    LinearLayout keyContent = new LinearLayout(this);
+                    keyContent.setOrientation(LinearLayout.VERTICAL);
+                    keyContent.setGravity(Gravity.CENTER);
+
+                    TextView tvNum = new TextView(this);
+                    tvNum.setText(key);
+                    tvNum.setTextColor(textColor);
+                    tvNum.setTextSize(26f);
+                    tvNum.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                    tvNum.setIncludeFontPadding(false);
+                    tvNum.setGravity(Gravity.CENTER);
+                    keyContent.addView(tvNum);
+
+                    if (!sub.isEmpty()) {
+                        TextView tvSub = new TextView(this);
+                        tvSub.setText(sub);
+                        tvSub.setTextColor(subKeyLabelColor);
+                        tvSub.setTextSize(9f);
+                        tvSub.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) tvSub.setLetterSpacing(0.14f);
+                        tvSub.setIncludeFontPadding(false);
+                        tvSub.setGravity(Gravity.CENTER);
+                        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        sp.topMargin = dp(1);
+                        keyContent.addView(tvSub, sp);
+                    }
+
+                    keyBtn.addView(keyContent, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                    keyBtn.setOnClickListener(v -> {
+                        if (enteredPin.length() >= pinLength) return;
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        v.animate().scaleX(0.93f).scaleY(0.93f).setDuration(55).withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(100).start()).start();
+
+                        int newlyFilledIdx = enteredPin.length();
+                        enteredPin.append(key);
+                        refreshDots.run();
+
+                        // Smooth pop animation on the newly filled PIN dot
+                        if (newlyFilledIdx < pinLength) {
+                            View poppedDot = dotViews[newlyFilledIdx];
+                            poppedDot.setScaleX(0.6f);
+                            poppedDot.setScaleY(0.6f);
+                            poppedDot.animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(new OvershootInterpolator(2.2f)).start();
+                        }
+
+                        if (enteredPin.length() == pinLength) {
+                            if (verifyPin(enteredPin.toString())) {
+                                for (View dView : dotViews) {
+                                    GradientDrawable gd = (GradientDrawable) dView.getBackground();
+                                    gd.setColor(successColor);
+                                    gd.setStroke(0, Color.TRANSPARENT);
+                                }
+                                tvStatus.setText("Unlocked");
+                                tvStatus.setTextColor(successColor);
+                                mainHandler.postDelayed(this::unlockBrowser, 110);
+                            } else {
+                                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                                for (View dView : dotViews) {
+                                    GradientDrawable gd = (GradientDrawable) dView.getBackground();
+                                    gd.setColor(errorColor);
+                                    gd.setStroke(0, Color.TRANSPARENT);
+                                }
+                                tvStatus.setText("Incorrect PIN. Try again.");
+                                tvStatus.setTextColor(errorColor);
+                                ObjectAnimator.ofFloat(dotsRow, "translationX", 0f, -dp(12), dp(12), -dp(8), dp(8), -dp(4), dp(4), 0f)
+                                        .setDuration(360).start();
+                                ObjectAnimator.ofFloat(lockBadge, "rotation", 0f, -8f, 8f, -5f, 5f, 0f)
+                                        .setDuration(360).start();
+                                mainHandler.postDelayed(() -> {
+                                    enteredPin.setLength(0);
+                                    refreshDots.run();
+                                }, 320);
+                            }
+                        } else {
+                            tvStatus.setText(showFpButton ? "Enter PIN or use Fingerprint" : "Enter PIN to unlock");
+                            tvStatus.setTextColor(subTextColor);
+                        }
+                    });
+                }
+                rowLayout.addView(keyBtn);
+            }
+        }
+
+        return root;
+    }
+
+    private static class LockAuraBgView extends View {
+        private final Paint auraPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int accentColor;
+        private final boolean dark;
+
+        public LockAuraBgView(Context context, int accentColor, boolean dark) {
+            super(context);
+            this.accentColor = accentColor;
+            this.dark = dark;
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w <= 0 || h <= 0) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.22f;
+            float radius = Math.max(w, h) * 0.52f;
+            int centerCol = Color.argb(dark ? 34 : 24, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
+            int midCol = Color.argb(dark ? 10 : 6, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
+            auraPaint.setShader(new RadialGradient(cx, cy, radius,
+                    new int[]{centerCol, midCol, Color.TRANSPARENT},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        }
+
+        @Override protected void onDraw(@NonNull Canvas canvas) {
+            super.onDraw(canvas);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), auraPaint);
+        }
+    }
+
+    private static class LockBadgeView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bodyRect = new RectF();
+        private final RectF shackleRect = new RectF();
+        private final int accentColor, innerCircleColor, outerHaloColor, borderColor;
+
+        public LockBadgeView(Context context, int accentColor, int innerCircleColor, int outerHaloColor, int borderColor) {
+            super(context);
+            this.accentColor = accentColor;
+            this.innerCircleColor = innerCircleColor;
+            this.outerHaloColor = outerHaloColor;
+            this.borderColor = borderColor;
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override protected void onDraw(@NonNull Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) * 0.48f;
+
+            // Soft outer halo ring
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(outerHaloColor);
+            canvas.drawCircle(cx, cy, r, paint);
+
+            // Inner elevated badge disk with delicate accent hairline border
+            float innerR = r * 0.80f;
+            paint.setColor(innerCircleColor);
+            canvas.drawCircle(cx, cy, innerR, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, r * 0.032f));
+            paint.setColor(borderColor);
+            canvas.drawCircle(cx, cy, innerR, paint);
+
+            // Crisp Padlock Shackle
+            float s = innerR * 0.38f;
+            paint.setColor(accentColor);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(s * 0.25f);
+            float shackleTop = cy - s * 1.12f;
+            float shackleArcBottom = cy + s * 0.06f;
+            shackleRect.set(cx - s * 0.58f, shackleTop, cx + s * 0.58f, shackleArcBottom);
+            canvas.drawArc(shackleRect, 180f, 180f, false, paint);
+            canvas.drawLine(shackleRect.left, (shackleTop + shackleArcBottom) * 0.5f, shackleRect.left, cy - s * 0.14f, paint);
+            canvas.drawLine(shackleRect.right, (shackleTop + shackleArcBottom) * 0.5f, shackleRect.right, cy - s * 0.14f, paint);
+
+            // Padlock Body
+            paint.setStyle(Paint.Style.FILL);
+            bodyRect.set(cx - s * 0.98f, cy - s * 0.20f, cx + s * 0.98f, cy + s * 1.06f);
+            canvas.drawRoundRect(bodyRect, s * 0.34f, s * 0.34f, paint);
+
+            // Keyhole Cutout
+            float bodyCenterY = (bodyRect.top + bodyRect.bottom) * 0.5f;
+            paint.setColor(innerCircleColor);
+            canvas.drawCircle(cx, bodyCenterY - s * 0.08f, s * 0.17f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(s * 0.16f);
+            canvas.drawLine(cx, bodyCenterY - s * 0.04f, cx, bodyCenterY + s * 0.28f, paint);
+        }
+    }
+
+    private static class FingerprintGlyphView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF oval = new RectF();
+
+        public FingerprintGlyphView(Context context, int color) {
+            super(context);
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override protected void onDraw(@NonNull Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f + h * 0.01f;
+            float rx = Math.min(w, h) * 0.23f;
+            float ry = Math.min(w, h) * 0.27f;
+            paint.setStrokeWidth(Math.max(3.5f, Math.min(w, h) * 0.032f));
+
+            // Outer ridge arch
+            oval.set(cx - rx, cy - ry, cx + rx, cy + ry);
+            canvas.drawArc(oval, 214f, 112f, false, paint);
+            canvas.drawArc(oval, 344f, 44f, false, paint);
+            canvas.drawArc(oval, 152f, 44f, false, paint);
+
+            // Second concentric ridge
+            float rx2 = rx * 0.74f, ry2 = ry * 0.76f;
+            oval.set(cx - rx2, cy - ry2, cx + rx2, cy + ry2);
+            canvas.drawArc(oval, 186f, 178f, false, paint);
+            canvas.drawArc(oval, 16f, 66f, false, paint);
+            canvas.drawArc(oval, 116f, 48f, false, paint);
+
+            // Third concentric ridge
+            float rx3 = rx * 0.47f, ry3 = ry * 0.51f;
+            oval.set(cx - rx3, cy - ry3, cx + rx3, cy + ry3);
+            canvas.drawArc(oval, 170f, 205f, false, paint);
+            canvas.drawArc(oval, 36f, 88f, false, paint);
+
+            // Inner whorl core
+            float rx4 = rx * 0.20f, ry4 = ry * 0.26f;
+            oval.set(cx - rx4, cy - ry4 + ry * 0.04f, cx + rx4, cy + ry4 + ry * 0.04f);
+            canvas.drawArc(oval, 175f, 180f, false, paint);
+            canvas.drawLine(cx, cy + ry * 0.02f, cx + rx * 0.06f, cy + ry * 0.46f, paint);
+        }
+    }
+
+    private static class BackspaceGlyphView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path outlinePath = new Path();
+
+        public BackspaceGlyphView(Context context, int color) {
+            super(context);
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override protected void onDraw(@NonNull Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f;
+            float s = Math.min(w, h) * 0.19f;
+            paint.setStrokeWidth(Math.max(3.5f, Math.min(w, h) * 0.030f));
+
+            float leftTip = cx - s * 1.15f;
+            float neckX = cx - s * 0.45f;
+            float rightX = cx + s * 1.05f;
+            float topY = cy - s * 0.74f;
+            float botY = cy + s * 0.74f;
+
+            outlinePath.reset();
+            outlinePath.moveTo(leftTip, cy);
+            outlinePath.lineTo(neckX, topY);
+            outlinePath.lineTo(rightX, topY);
+            outlinePath.lineTo(rightX, botY);
+            outlinePath.lineTo(neckX, botY);
+            outlinePath.close();
+            canvas.drawPath(outlinePath, paint);
+
+            // Clean centered 'X'
+            float xCenter = cx + s * 0.26f;
+            float xHalf = s * 0.30f;
+            canvas.drawLine(xCenter - xHalf, cy - xHalf, xCenter + xHalf, cy + xHalf, paint);
+            canvas.drawLine(xCenter + xHalf, cy - xHalf, xCenter - xHalf, cy + xHalf, paint);
+        }
     }
 
     private void showWipeDataConfirmation() {
@@ -1268,22 +2555,50 @@ public class PrivateBrowserActivity extends AppCompatActivity {
 
     private void executeTotalDataWipe() {
         stopAutoActions();
+        mainHandler.removeCallbacks(debouncedSessionSaveRunnable);
         for (TabInfo t : tabs) {
             if (t.webView != null) {
-                t.webView.setWebChromeClient(null); t.webView.setWebViewClient(null); webViewContainer.removeView(t.webView); t.webView.clearHistory(); t.webView.clearCache(true); t.webView.clearFormData(); t.webView.loadUrl("about:blank"); t.webView.removeAllViews();
-                WebView dyingWeb = t.webView; new Handler(Looper.getMainLooper()).postDelayed(() -> { try { dyingWeb.destroy(); } catch (Exception ignored) {} }, 500);
+                try {
+                    t.webView.clearHistory();
+                    t.webView.clearCache(true);
+                    t.webView.clearFormData();
+                } catch (Throwable ignored) {}
+                WebView dying = t.webView;
+                t.webView = null;
+                destroyWebViewSafely(dying, false);
             }
             t.preview = null;
         }
-        tabs.clear(); browserPrefs.edit().remove(PREF_SAVED_SESSION).apply();
+        tabs.clear();
+        browserPrefs.edit().remove(PREF_SAVED_SESSION).apply();
         CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush(); WebStorage.getInstance().deleteAllData();
-        Toast.makeText(this, "All Data Wiped.", Toast.LENGTH_SHORT).show(); createNewTab(null, false, true);
+        Toast.makeText(this, "All Data Wiped.", Toast.LENGTH_SHORT).show();
+        createNewTab(null, false, true);
     }
 
     private TextView createMenuItem(String text, int iconResId, int color) {
         TextView tv = new TextView(this); tv.setText(text); tv.setTextColor(color); tv.setTextSize(16f); tv.setPadding(dp(16), dp(12), dp(16), dp(12)); tv.setGravity(Gravity.CENTER_VERTICAL); tv.setCompoundDrawablePadding(dp(16));
         if (iconResId != 0) { Drawable icon = ContextCompat.getDrawable(this, iconResId); if (icon != null) { icon = icon.mutate(); int iconSize = dp(24); icon.setBounds(0, 0, iconSize, iconSize); icon.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)); tv.setCompoundDrawables(icon, null, null, null); } }
         return tv;
+    }
+
+    private Bitmap decodeSampledBitmap(String path, int reqWidth, int reqHeight) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, opts);
+            int sample = 1;
+            if (opts.outHeight > reqHeight || opts.outWidth > reqWidth) {
+                int halfH = opts.outHeight / 2, halfW = opts.outWidth / 2;
+                while ((halfH / sample) >= reqHeight && (halfW / sample) >= reqWidth) sample *= 2;
+            }
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = sample;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeFile(path, opts);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void openVisualDownloadsManager() {
@@ -1295,13 +2610,18 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         int primaryText = (themeState == 0) ? Color.parseColor("#000000") : Color.parseColor("#FFFFFF");
         int secondaryText = (themeState == 0) ? Color.parseColor("#555555") : Color.parseColor("#AAAAAA");
         int iconBg = (themeState == 0) ? Color.parseColor("#E0E0E0") : (themeState == 1 ? Color.parseColor("#3D322F") : Color.parseColor("#1C1C1E"));
+        int thumbPx = dp(48);
 
         for (File file : files) {
             TextView dateHeader = new TextView(this); dateHeader.setText(sdf.format(new Date(file.lastModified()))); dateHeader.setTextColor(primaryText); dateHeader.setTypeface(null, Typeface.BOLD); dateHeader.setPadding(0, dp(12), 0, dp(4)); downloadsList.addView(dateHeader);
             LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setPadding(0, dp(8), 0, dp(8)); row.setGravity(Gravity.CENTER_VERTICAL);
-            ImageView thumb = new ImageView(this); thumb.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48))); thumb.setScaleType(ImageView.ScaleType.CENTER_CROP); String name = file.getName().toLowerCase();
+            ImageView thumb = new ImageView(this); thumb.setLayoutParams(new LinearLayout.LayoutParams(thumbPx, thumbPx)); thumb.setScaleType(ImageView.ScaleType.CENTER_CROP); String name = file.getName().toLowerCase();
 
-            if (name.endsWith(".jpg") || name.endsWith(".png") || name.endsWith(".webp") || name.endsWith(".jpeg")) { BitmapFactory.Options opts = new BitmapFactory.Options(); opts.inSampleSize = 4; thumb.setImageBitmap(BitmapFactory.decodeFile(file.getAbsolutePath(), opts)); }
+            if (name.endsWith(".jpg") || name.endsWith(".png") || name.endsWith(".webp") || name.endsWith(".jpeg")) {
+                Bitmap bm = decodeSampledBitmap(file.getAbsolutePath(), thumbPx, thumbPx);
+                if (bm != null) thumb.setImageBitmap(bm);
+                else { thumb.setImageResource(android.R.drawable.ic_menu_gallery); thumb.setColorFilter(primaryText); thumb.setBackgroundColor(iconBg); }
+            }
             else if (name.endsWith(".pdf") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 try { ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY); PdfRenderer renderer = new PdfRenderer(fd); if (renderer.getPageCount() > 0) { PdfRenderer.Page page = renderer.openPage(0); Bitmap bitmap = Bitmap.createBitmap(dp(64), dp(64), Bitmap.Config.ARGB_8888); bitmap.eraseColor(Color.WHITE); page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); thumb.setImageBitmap(bitmap); page.close(); } else { thumb.setImageResource(android.R.drawable.ic_menu_agenda); thumb.setColorFilter(primaryText); thumb.setBackgroundColor(iconBg); } renderer.close(); fd.close(); }
                 catch (Exception e) { thumb.setImageResource(android.R.drawable.ic_menu_agenda); thumb.setColorFilter(primaryText); thumb.setBackgroundColor(iconBg); }
@@ -1344,41 +2664,121 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         b.setNegativeButton("Cancel", null); AlertDialog dialog = b.show(); styleDialogButtons(dialog);
     }
 
-    private void toggleDesktopMode(WebView webView) {
-        boolean isDesktop = webView.getTag() != null && (boolean) webView.getTag(); WebSettings settings = webView.getSettings(); if (defaultUserAgent == null) defaultUserAgent = settings.getUserAgentString();
-        if (isDesktop) { settings.setUserAgentString(defaultUserAgent); settings.setUseWideViewPort(false); settings.setLoadWithOverviewMode(false); webView.setInitialScale(0); webView.setTag(false); Toast.makeText(this, "Mobile View...", Toast.LENGTH_SHORT).show(); }
-        else { settings.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"); settings.setUseWideViewPort(true); settings.setLoadWithOverviewMode(true); webView.setInitialScale(1); webView.setTag(true); Toast.makeText(this, "Desktop View...", Toast.LENGTH_SHORT).show(); }
-        webView.reload();
+    private void applyDesktopSettings(WebView webView, boolean isDesktop) {
+        WebSettings settings = webView.getSettings();
+        if (defaultUserAgent == null) defaultUserAgent = settings.getUserAgentString();
+        if (isDesktop) {
+            settings.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
+            webView.setInitialScale(1);
+            webView.setTag(true);
+        } else {
+            settings.setUserAgentString("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
+            settings.setUseWideViewPort(false);
+            settings.setLoadWithOverviewMode(false);
+            webView.setInitialScale(0);
+            webView.setTag(false);
+        }
     }
 
-    private class JavascriptBridge {
+    private void toggleDesktopMode(WebView webView) {
+        boolean isDesktop = webView.getTag() != null && (boolean) webView.getTag();
+        boolean nextMode = !isDesktop;
+        applyDesktopSettings(webView, nextMode);
+        TabInfo info = getTabForWeb(webView);
+        if (info != null) info.isDesktopMode = nextMode;
+        Toast.makeText(this, nextMode ? "Desktop View..." : "Mobile View...", Toast.LENGTH_SHORT).show();
+        webView.reload();
+        scheduleSaveSession();
+    }
+
+    // Static inner class with WeakReferences so WebView JS threads never leak the Activity
+    private static class JavascriptBridge {
+        private final WeakReference<PrivateBrowserActivity> activityRef;
         private final WeakReference<WebView> webViewRef;
-        JavascriptBridge(WebView webView) { this.webViewRef = new WeakReference<>(webView); }
-        @JavascriptInterface @SuppressWarnings("unused") public void onUrlChanged(String newUrl) { runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; WebView sourceWeb = webViewRef.get(); if (sourceWeb != null && sourceWeb == getCurrentWeb()) { updateUrlBar(sourceWeb, newUrl); if (isVideoControlEnabled) sourceWeb.evaluateJavascript("if(window._ownCheckVideo) window._ownCheckVideo(true);", null); } }); }
-        @JavascriptInterface @SuppressWarnings("unused") public void processLinkText(String text) { runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE); if (clipboard != null) { clipboard.setPrimaryClip(ClipData.newPlainText("Link Text", text)); Toast.makeText(PrivateBrowserActivity.this, "Copied Link Text!", Toast.LENGTH_SHORT).show(); } }); }
-        @JavascriptInterface @SuppressWarnings("unused") public void handleVideoLongPress(String videoUrl) { if (videoUrl == null || videoUrl.isEmpty()) return; runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; int dialogStyle = isDarkTheme ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert; AlertDialog.Builder b = new AlertDialog.Builder(PrivateBrowserActivity.this, dialogStyle); b.setTitle("Video Options"); String[] options = {"Copy Video Link", "Download Video (MP4)"}; b.setItems(options, (dialog, which) -> { if (which == 0) { ClipboardManager clip = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE); if (clip != null) { clip.setPrimaryClip(ClipData.newPlainText("Video URL", videoUrl)); Toast.makeText(PrivateBrowserActivity.this, "Video Link Copied!", Toast.LENGTH_SHORT).show(); } } else if (which == 1) { WebView current = getCurrentWeb(); String ua = current != null ? current.getSettings().getUserAgentString() : ""; triggerAskBeforeDownload(videoUrl, ua, null, "video/mp4", 0); } }); b.show(); }); }
+
+        JavascriptBridge(PrivateBrowserActivity activity, WebView webView) {
+            this.activityRef = new WeakReference<>(activity);
+            this.webViewRef = new WeakReference<>(webView);
+        }
+
+        @JavascriptInterface @SuppressWarnings("unused") public void onUrlChanged(String newUrl) {
+            PrivateBrowserActivity act = activityRef.get();
+            if (act == null) return;
+            act.runOnUiThread(() -> {
+                if (act.isFinishing() || act.isDestroyed()) return;
+                WebView sourceWeb = webViewRef.get();
+                if (sourceWeb != null && sourceWeb == act.getCurrentWeb()) {
+                    act.updateUrlBar(sourceWeb, newUrl);
+                    if (act.isVideoControlEnabled) sourceWeb.evaluateJavascript("if(window._ownCheckVideo) window._ownCheckVideo(true);", null);
+                }
+            });
+        }
+
+        @JavascriptInterface @SuppressWarnings("unused") public void processLinkText(String text) {
+            PrivateBrowserActivity act = activityRef.get();
+            if (act == null) return;
+            act.runOnUiThread(() -> {
+                if (act.isFinishing() || act.isDestroyed()) return;
+                ClipboardManager clipboard = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Link Text", text));
+                    Toast.makeText(act, "Copied Link Text!", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface @SuppressWarnings("unused") public void handleVideoLongPress(String videoUrl) {
+            if (videoUrl == null || videoUrl.isEmpty()) return;
+            PrivateBrowserActivity act = activityRef.get();
+            if (act == null) return;
+            act.runOnUiThread(() -> {
+                if (act.isFinishing() || act.isDestroyed()) return;
+                int dialogStyle = act.isDarkTheme ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+                AlertDialog.Builder b = new AlertDialog.Builder(act, dialogStyle);
+                b.setTitle("Video Options");
+                String[] options = {"Copy Video Link", "Download Video (MP4)"};
+                b.setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        ClipboardManager clip = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (clip != null) {
+                            clip.setPrimaryClip(ClipData.newPlainText("Video URL", videoUrl));
+                            Toast.makeText(act, "Video Link Copied!", Toast.LENGTH_SHORT).show();
+                        }
+                    } else if (which == 1) {
+                        WebView current = act.getCurrentWeb();
+                        String ua = current != null ? current.getSettings().getUserAgentString() : "";
+                        act.triggerAskBeforeDownload(videoUrl, ua, null, "video/mp4", 0);
+                    }
+                });
+                b.show();
+            });
+        }
 
         @JavascriptInterface @SuppressWarnings("unused") public void onVideoState(boolean hasVideo, boolean playing, boolean muted) {
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
+            PrivateBrowserActivity act = activityRef.get();
+            if (act == null) return;
+            act.runOnUiThread(() -> {
+                if (act.isFinishing() || act.isDestroyed()) return;
                 WebView sourceWeb = webViewRef.get();
-                if (sourceWeb == null || sourceWeb != getCurrentWeb()) return;
-                if (!isVideoControlEnabled) {
-                    isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false;
-                    if (isVideoMode) disableVideoMode();
+                if (sourceWeb == null || sourceWeb != act.getCurrentWeb()) return;
+                if (!act.isVideoControlEnabled) {
+                    act.isVideoCurrentlyPlaying = false; act.isVideoCurrentlyMuted = false;
+                    if (act.isVideoMode) act.disableVideoMode();
                     return;
                 }
                 if (!hasVideo) {
-                    isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false;
-                    disableVideoMode();
+                    act.isVideoCurrentlyPlaying = false; act.isVideoCurrentlyMuted = false;
+                    act.disableVideoMode();
                     return;
                 }
-                isVideoCurrentlyPlaying = playing; isVideoCurrentlyMuted = muted;
+                act.isVideoCurrentlyPlaying = playing; act.isVideoCurrentlyMuted = muted;
                 if (playing) {
-                    if (isFullscreen) enableVideoMode(true, muted);
-                    else if (isVideoMode) updateVideoModeIcons(true, muted);
+                    if (act.isFullscreen) act.enableVideoMode(true, muted);
+                    else if (act.isVideoMode) act.updateVideoModeIcons(true, muted);
                 } else {
-                    if (isVideoMode) updateVideoModeIcons(false, muted);
+                    if (act.isVideoMode) act.updateVideoModeIcons(false, muted);
                 }
             });
         }
@@ -1392,7 +2792,9 @@ public class PrivateBrowserActivity extends AppCompatActivity {
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private void setupSuperSecureWebView(WebView web) {
-        web.setLayerType(View.LAYER_TYPE_HARDWARE, null); WebSettings settings = web.getSettings();
+        // NOTE: Do NOT force LAYER_TYPE_HARDWARE on WebView! Android WebView is already hardware-accelerated;
+        // forcing LAYER_TYPE_HARDWARE allocates an extra full-screen GPU texture per tab and crashes video feeds.
+        WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true); settings.setGeolocationEnabled(false); settings.setAllowFileAccess(true); settings.setAllowContentAccess(true); settings.setAllowFileAccessFromFileURLs(true); settings.setAllowUniversalAccessFromFileURLs(true);
         settings.setSaveFormData(false); settings.setDatabaseEnabled(true); settings.setDomStorageEnabled(true); settings.setMediaPlaybackRequiresUserGesture(false); settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setSupportZoom(!isMagnifyEnabled); settings.setBuiltInZoomControls(!isMagnifyEnabled); settings.setDisplayZoomControls(false);
@@ -1401,7 +2803,7 @@ public class PrivateBrowserActivity extends AppCompatActivity {
         settings.setUserAgentString("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
-        JavascriptBridge bridge = new JavascriptBridge(web);
+        JavascriptBridge bridge = new JavascriptBridge(this, web);
         web.addJavascriptInterface(bridge, "OwnBrowser"); web.addJavascriptInterface(bridge, "control");
         web.setOnLongClickListener(v -> { WebView.HitTestResult result = ((WebView) v).getHitTestResult(); if (result.getType() == WebView.HitTestResult.IMAGE_TYPE || result.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE || result.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE) { handleLongPress(result); return true; } return false; });
         web.setDownloadListener(this::triggerAskBeforeDownload);
@@ -1416,61 +2818,148 @@ public class PrivateBrowserActivity extends AppCompatActivity {
                     if (resource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && ContextCompat.checkSelfPermission(PrivateBrowserActivity.this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) permissionsToRequest.add(Manifest.permission.CAMERA);
                     else if (resource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE) && ContextCompat.checkSelfPermission(PrivateBrowserActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) permissionsToRequest.add(Manifest.permission.RECORD_AUDIO);
                 }
-                if (permissionsToRequest.isEmpty()) request.grant(request.getResources()); else { mPendingPermissionRequest = request; permissionLauncher.launch(permissionsToRequest.toArray(new String[0])); }
+                if (permissionsToRequest.isEmpty()) request.grant(request.getResources()); else { mPendingPermissionRequest = request; skipNextLock = true; permissionLauncher.launch(permissionsToRequest.toArray(new String[0])); }
             }
             @Override public void onPermissionRequestCanceled(PermissionRequest request) { mPendingPermissionRequest = null; }
             @Override public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
                 if (PrivateBrowserActivity.this.filePathCallback != null) PrivateBrowserActivity.this.filePathCallback.onReceiveValue(null);
                 PrivateBrowserActivity.this.filePathCallback = filePathCallback;
+                skipNextLock = true;
                 try { fileChooserLauncher.launch(fileChooserParams.createIntent()); }
-                catch (Exception e) { Intent fallbackIntent = new Intent(Intent.ACTION_GET_CONTENT); fallbackIntent.addCategory(Intent.CATEGORY_OPENABLE); fallbackIntent.setType("*/*"); try { fileChooserLauncher.launch(fallbackIntent); } catch (Exception ex) { PrivateBrowserActivity.this.filePathCallback = null; return false; } }
+                catch (Exception e) { Intent fallbackIntent = new Intent(Intent.ACTION_GET_CONTENT); fallbackIntent.addCategory(Intent.CATEGORY_OPENABLE); fallbackIntent.setType("*/*"); try { fileChooserLauncher.launch(fallbackIntent); } catch (Exception ex) { skipNextLock = false; PrivateBrowserActivity.this.filePathCallback = null; return false; } }
                 return true;
             }
             @Override public void onProgressChanged(WebView view, int newProgress) {
                 if (view == getCurrentWeb()) {
                     if (quarterFlowerView != null) quarterFlowerView.setLoadProgress(newProgress);
-                    if (newProgress >= 70 && newProgress < 100) injectVideoDetector(view);
-                    if (newProgress == 100) { progressBar.setVisibility(View.GONE); if (btnGo != null) btnGo.setLoading(false); updateUrlBar(view, view.getUrl()); injectVideoDetector(view); }
-                    else { progressBar.setVisibility(View.VISIBLE); progressBar.setProgress(newProgress); if (btnGo != null) btnGo.setLoading(true); }
+                    if (newProgress == 100) {
+                        progressBar.setVisibility(View.GONE);
+                        if (btnGo != null) btnGo.setLoading(false);
+                        updateUrlBar(view, view.getUrl());
+                        injectVideoDetector(view);
+                    } else {
+                        progressBar.setVisibility(View.VISIBLE);
+                        progressBar.setProgress(newProgress);
+                        if (btnGo != null) btnGo.setLoading(true);
+                    }
                 }
             }
-            @Override public void onReceivedTitle(WebView view, String title) { super.onReceivedTitle(view, title); TabInfo info = getTabForWeb(view); if (info != null) { info.title = title != null ? title : "New Tab"; saveSession(); } updateUrlBar(view, view.getUrl()); }
+            @Override public void onReceivedTitle(WebView view, String title) {
+                super.onReceivedTitle(view, title);
+                TabInfo info = getTabForWeb(view);
+                if (info != null) {
+                    info.title = (title != null && !title.trim().isEmpty()) ? title : "New Tab";
+                    scheduleSaveSession();
+                }
+                updateUrlBar(view, view.getUrl());
+            }
         });
 
         web.setWebViewClient(new WebViewClient() {
-            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    runOnUiThread(() -> {
-                        TabInfo crashedTab = getTabForWeb(view);
-                        if (crashedTab != null) {
-                            ViewGroup parent = (ViewGroup) view.getParent(); if (parent != null) parent.removeView(view); view.destroy();
-                            WebView newWeb = new CustomWebView(PrivateBrowserActivity.this); newWeb.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)); newWeb.setTag(false); setupSuperSecureWebView(newWeb);
-                            crashedTab.webView = newWeb; webViewContainer.addView(newWeb);
-                            if (tabs.indexOf(crashedTab) != currentTabIndex) newWeb.setVisibility(View.GONE);
-                            boolean recovered = crashedTab.savedStateBase64 != null && restoreWebViewState(newWeb, crashedTab.savedStateBase64);
-                            if (!recovered) { String lastUrl = view.getUrl(); newWeb.loadUrl(lastUrl != null ? lastUrl : "about:blank"); }
-                            Toast.makeText(PrivateBrowserActivity.this, "Site recovered from memory limit.", Toast.LENGTH_SHORT).show();
-                        }
-                    });
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (isFinishing() || isDestroyed()) {
+                    destroyWebViewSafely(view, true);
                     return true;
                 }
-                return super.onRenderProcessGone(view, detail);
+                TabInfo crashedTab = getTabForWeb(view);
+                boolean isActiveTab = (crashedTab != null && tabs.indexOf(crashedTab) == currentTabIndex);
+
+                // Detach and destroy the dead WebView synchronously so Chromium doesn't kill the app process
+                if (crashedTab != null) {
+                    crashedTab.webView = null;
+                    crashedTab.savedStateBase64 = null; // Drop bloated state so reload starts fresh
+                }
+                destroyWebViewSafely(view, true);
+
+                if (crashedTab == null) return true;
+
+                // Background tab? Just leave it hibernated with 0 RAM until the user taps it.
+                if (!isActiveTab) return true;
+
+                // Active tab crashed (e.g., after long Instagram Reels doomscroll):
+                // Exit any orphaned fullscreen video, hibernate all background tabs to reclaim RAM, and reload cleanly.
+                if (mCustomView != null) exitFullscreenVideo();
+                stopAutoActions();
+                isVideoCurrentlyPlaying = false;
+                isVideoCurrentlyMuted = false;
+                disableVideoMode();
+                hibernateAllBackgroundTabs(false);
+
+                long now = SystemClock.uptimeMillis();
+                if (now - crashedTab.lastCrashTime < 5000L) crashedTab.consecutiveCrashes++;
+                else crashedTab.consecutiveCrashes = 1;
+                crashedTab.lastCrashTime = now;
+
+                if (crashedTab.consecutiveCrashes >= 2) {
+                    crashedTab.url = "about:blank";
+                    mainHandler.postDelayed(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        int idx = tabs.indexOf(crashedTab);
+                        if (idx == currentTabIndex && idx >= 0) {
+                            ensureWebViewForTab(crashedTab, true);
+                            updateUrlBar(crashedTab.webView, "about:blank");
+                            Toast.makeText(PrivateBrowserActivity.this, "Page paused due to high memory usage.", Toast.LENGTH_SHORT).show();
+                        }
+                    }, 150);
+                } else {
+                    mainHandler.postDelayed(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        int idx = tabs.indexOf(crashedTab);
+                        if (idx == currentTabIndex && idx >= 0) {
+                            WebView recoveredWeb = ensureWebViewForTab(crashedTab, true);
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                recoveredWeb.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                            }
+                            updateUrlBar(recoveredWeb, crashedTab.url);
+                            Toast.makeText(PrivateBrowserActivity.this, "Page refreshed to free memory.", Toast.LENGTH_SHORT).show();
+                        }
+                    }, 150);
+                }
+                return true;
             }
-            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) { super.doUpdateVisitedHistory(view, url, isReload); updateUrlBar(view, url); if (view == getCurrentWeb()) injectVideoDetector(view); }
-            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) { super.onPageStarted(view, url, favicon); if (view instanceof CustomWebView) ((CustomWebView) view).resetMagnify(); if (view == getCurrentWeb()) { isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false; disableVideoMode(); if (btnGo != null) btnGo.setLoading(true); updateUrlBar(view, url); } }
+
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                updateUrlBar(view, url);
+                if (view == getCurrentWeb() && isVideoControlEnabled) {
+                    view.evaluateJavascript("if(window._ownCheckVideo) window._ownCheckVideo(true);", null);
+                }
+            }
+
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (view instanceof CustomWebView) ((CustomWebView) view).resetMagnify();
+                if (view == getCurrentWeb()) {
+                    isVideoCurrentlyPlaying = false; isVideoCurrentlyMuted = false;
+                    disableVideoMode();
+                    if (btnGo != null) btnGo.setLoading(true);
+                    updateUrlBar(view, url);
+                }
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                String resolvedUrl = (view.getUrl() != null && !view.getUrl().isEmpty()) ? view.getUrl() : url; updateUrlBar(view, resolvedUrl);
-                TabInfo info = getTabForWeb(view); if (info != null) { String snapshot = encodeWebViewState(view); if (snapshot != null) info.savedStateBase64 = snapshot; }
-                saveSession();
+                String resolvedUrl = (view.getUrl() != null && !view.getUrl().isEmpty()) ? view.getUrl() : url;
+                updateUrlBar(view, resolvedUrl);
+                TabInfo info = getTabForWeb(view);
+                if (info != null) {
+                    info.url = resolvedUrl != null ? resolvedUrl : "about:blank";
+                    info.savedStateBase64 = encodeWebViewState(view);
+                }
+                scheduleSaveSession();
                 if (view == getCurrentWeb() && btnGo != null) btnGo.setLoading(false);
                 Boolean isDesktop = (Boolean) view.getTag();
                 if (isDesktop != null && isDesktop) view.evaluateJavascript("try { var meta = document.querySelector('meta[name=\"viewport\"]'); if (meta) { meta.setAttribute('content', 'width=1024'); } else { var m = document.createElement('meta'); m.name = 'viewport'; m.content = 'width=1024'; document.head.appendChild(m); } } catch(e) {}", null);
-                view.evaluateJavascript("document.addEventListener('contextmenu', function(e) { if(e.target.tagName === 'VIDEO') { OwnBrowser.handleVideoLongPress(e.target.src || e.target.currentSrc); } });", null);
+                view.evaluateJavascript("(function(){ if(window._ownContextInstalled) return; window._ownContextInstalled=true; document.addEventListener('contextmenu', function(e) { if(e.target && e.target.tagName === 'VIDEO') { OwnBrowser.handleVideoLongPress(e.target.src || e.target.currentSrc); } }); })();", null);
                 view.evaluateJavascript("(function(){ if(window !== window.top || window._ownUrlObserverInstalled) return; window._ownUrlObserverInstalled = true; var notify = function(){ try { OwnBrowser.onUrlChanged(window.location.href); } catch(e){} }; var origPush = history.pushState; history.pushState = function(){ var res = origPush.apply(this, arguments); notify(); return res; }; var origReplace = history.replaceState; history.replaceState = function(){ var res = origReplace.apply(this, arguments); notify(); return res; }; window.addEventListener('popstate', notify); window.addEventListener('hashchange', notify); notify(); })();", null);
                 injectVideoDetector(view);
             }
-            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) { String url = request.getUrl().toString(); for (String domain : blockedDomains) if (url.contains(domain)) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream("".getBytes())); return super.shouldInterceptRequest(view, request); }
+
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                for (String domain : blockedDomains) if (url.contains(domain)) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream("".getBytes()));
+                return super.shouldInterceptRequest(view, request);
+            }
         });
     }
 
@@ -1662,17 +3151,36 @@ public class PrivateBrowserActivity extends AppCompatActivity {
 
     private void injectImageToWebView(WebView webView, Uri uri, InputContentInfoCompat inputContentInfo) {
         new Thread(() -> {
+            java.io.InputStream is = null;
             try {
-                java.io.InputStream is = getContentResolver().openInputStream(uri); if (is == null) return;
+                is = getContentResolver().openInputStream(uri);
+                if (is == null) return;
                 java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(); int nRead; byte[] data = new byte[16384];
                 while ((nRead = is.read(data, 0, data.length)) != -1) buffer.write(data, 0, nRead); buffer.flush();
                 String base64 = android.util.Base64.encodeToString(buffer.toByteArray(), android.util.Base64.NO_WRAP);
                 String mimeType = getContentResolver().getType(uri); if (mimeType == null) mimeType = "image/jpeg";
                 String js = "javascript:(function(){try{var byteStr=atob('" + base64 + "');var arr=new Uint8Array(byteStr.length);for(var i=0;i<byteStr.length;i++){arr[i]=byteStr.charCodeAt(i);}var mime='" + mimeType + "';var ext=mime.split('/')[1]||'jpg';var blob=new Blob([arr],{type:mime});var file=new File([blob],'pasted_image.'+ext,{type:mime});var dt=new DataTransfer();dt.items.add(file);var ev=new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true});document.activeElement.dispatchEvent(ev);}catch(e){console.error(e);}})();";
-                new Handler(Looper.getMainLooper()).post(() -> webView.evaluateJavascript(js, null));
-            } catch (Exception e) { e.printStackTrace(); } finally { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 && inputContentInfo != null) { try { inputContentInfo.releasePermission(); } catch (Exception ignored) {} } }
+                mainHandler.post(() -> { if (!isFinishing() && !isDestroyed() && webView != null) webView.evaluateJavascript(js, null); });
+            } catch (Exception e) { e.printStackTrace(); } finally {
+                if (is != null) { try { is.close(); } catch (Exception ignored) {} }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 && inputContentInfo != null) { try { inputContentInfo.releasePermission(); } catch (Exception ignored) {} }
+            }
         }).start();
     }
 
-    @Override protected void onDestroy() { stopAutoActions(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        cancelActiveBiometricPrompt();
+        stopAutoActions();
+        mainHandler.removeCallbacksAndMessages(null);
+        for (TabInfo t : tabs) {
+            if (t.webView != null) {
+                WebView dying = t.webView;
+                t.webView = null;
+                destroyWebViewSafely(dying, false);
+            }
+            t.preview = null;
+        }
+        tabs.clear();
+        super.onDestroy();
+    }
 }

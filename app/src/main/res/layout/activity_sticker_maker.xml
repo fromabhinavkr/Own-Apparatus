@@ -8,7 +8,7 @@
     android:paddingBottom="20dp"
     tools:ignore="HardcodedText,Autofill">
 
-    <!-- Pack Mode Switcher (Static vs Animated Packs) -->
+    <!-- Pack Mode Switcher (Static vs Animated vs Voice Packs) -->
     <LinearLayout
         android:id="@+id/packModeContainer"
         android:layout_width="match_parent"
@@ -32,16 +32,18 @@
 
             <FrameLayout
                 android:id="@+id/iconStaticMode"
-                android:layout_width="18dp"
-                android:layout_height="18dp" />
+                android:layout_width="16dp"
+                android:layout_height="16dp" />
 
             <TextView
                 android:id="@+id/tvStaticMode"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="Static Packs"
-                android:textSize="13sp"
+                android:layout_marginStart="6dp"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="Static"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -57,16 +59,45 @@
 
             <FrameLayout
                 android:id="@+id/iconAnimMode"
-                android:layout_width="18dp"
-                android:layout_height="18dp" />
+                android:layout_width="16dp"
+                android:layout_height="16dp" />
 
             <TextView
                 android:id="@+id/tvAnimMode"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="Animated Packs"
-                android:textSize="13sp"
+                android:layout_marginStart="6dp"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="Animated"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabVoicePacks"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:id="@+id/iconVoiceMode"
+                android:layout_width="16dp"
+                android:layout_height="16dp" />
+
+            <TextView
+                android:id="@+id/tvVoiceMode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="Voice"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
@@ -235,5 +266,6 @@
                 android:layout_height="16dp" />
         </LinearLayout>
     </LinearLayout>
+
 
 </RelativeLayout>
