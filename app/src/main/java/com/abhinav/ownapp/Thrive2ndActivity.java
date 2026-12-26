@@ -34,6 +34,9 @@ import androidx.annotation.NonNull;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -46,16 +49,60 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         void onGameOver(int finalScore, int killsDone, int[] weaponUsage, int[] powerUpUsage, Bitmap deathSnapshot, String deathCause);
         void onGameStarted();
     }
+    private static final long MP_RESPAWN_DELAY_MS = 5000L;
+    private MultiplayerListener mpListener;
+    private ThriveP2PManager p2pManager;
+    private boolean isMultiplayer = false, isMpHost = false, mpMatchEnded = false;
+    private int myMpSlotId = 0;
+    private String myPlayerName = "Player";
+    private long mpWorldSeed = 0L, mpMatchDurationMs = 120_000L, mpMatchEndAtMs = 0L;
+    private long mpLastNetSendMs = 0L, mpRespawnUntilMs = 0L, mpSpawnProtectUntilMs = 0L;
+    private boolean mpLocalDead = false;
+    private final RemotePlayer[] mpPlayers = { new RemotePlayer(0), new RemotePlayer(1), new RemotePlayer(2), new RemotePlayer(3) };
+    private final AtomicReference<String> mpLatestStatePacket = new AtomicReference<>(null);
+    private final AtomicReference<String>[] mpLatestClientInputs = new AtomicReference[]{
+            new AtomicReference<>(null), new AtomicReference<>(null), new AtomicReference<>(null), new AtomicReference<>(null)
+    };
+    private final ConcurrentLinkedQueue<String> mpEventQueue = new ConcurrentLinkedQueue<>();
+    private String lastHudKey = "";
+    private int nextEnemyNetId = 1;
+
+    public interface MultiplayerListener {
+        void onMultiplayerHudUpdated(String topSummary, String subSummary, int remainingSec);
+        void onMultiplayerMatchEnded(String[] names, int[] scores, int[] kills, int[] deaths, boolean[] active, int mySlot);
+        void onMultiplayerDisconnected(String reason);
+    }
+
+    private static class RemotePlayer {
+        final int slotId;
+        boolean connected = false, female = false, dead = false;
+        String name = "Player";
+        float x = 0f, y = 0f, targetX = 0f, targetY = 0f, prevX = 0f, prevY = 0f, velX = 0f, velY = 0f;
+        float angle = 0f, walkPhase = 0f, recoilOffset = 0f, slashPhase = 0f;
+        float hp = 100f, shield = 100f;
+        int weapon = WEAPON_EAGLE, score = 0, kills = 0, deaths = 0, killStreak = 0;
+        long lastKillTime = 0L, lastDamageTime = 0L, respawnUntilMs = 0L, spawnProtectUntilMs = 0L;
+        final ThriveCharacterRenderer.HairPhysicsChain hairChain = new ThriveCharacterRenderer.HairPhysicsChain();
+        RemotePlayer(int id) { this.slotId = id; }
+        void reset() {
+            connected = false; dead = false; hp = 100f; shield = 100f;
+            score = 0; kills = 0; deaths = 0; killStreak = 0; lastKillTime = 0L; lastDamageTime = 0L;
+            respawnUntilMs = 0L; spawnProtectUntilMs = 0L;
+            velX = 0f; velY = 0f; recoilOffset = 0f; slashPhase = 0f;
+        }
+    }
+
 
     public static final int WEAPON_KNIFE = -1, WEAPON_EAGLE = 0, WEAPON_MACHINE_GUN = 1, WEAPON_SHOTGUN = 2;
     public static final int WEAPON_ROCKET = 3, WEAPON_FLAMETHROWER = 4, WEAPON_SNIPER = 5, WEAPON_LASER = 6, WEAPON_ELECTRIC = 7, WEAPON_BOMB = 8;
 
     public static final int ENEMY_KNIFE_RUSHER = 0, ENEMY_EAGLE_SCOUT = 1, ENEMY_SHOTGUNNER = 2, ENEMY_MACHINE_GUNNER = 3, ENEMY_ROCKET_HEAVY = 4;
-    public static final int ENEMY_PYRO = 5, ENEMY_SNIPER = 6, ENEMY_LASER = 7, ENEMY_ELECTRIC = 8, ENEMY_BOMBER = 9;
+    public static final int ENEMY_PYRO = 5, ENEMY_SNIPER = 6, ENEMY_LASER = 7, ENEMY_ELECTRIC = 8, ENEMY_BOMBER = 9, ENEMY_DWELLER = 10;
 
     private static final String[] ENEMY_DEATH_TITLES = {
             "Killed by Assassin", "Killed by Eagle Scout", "Killed by Shotgunner", "Killed by Heavy Gunner", "Killed by Rocket Heavy",
-            "Killed by Pyro Trooper", "Killed by Sniper Elite", "Killed by Laser Trooper", "Killed by Tesla Trooper", "Killed by Bomber"
+            "Killed by Pyro Trooper", "Killed by Sniper Elite", "Killed by Laser Trooper", "Killed by Tesla Trooper", "Killed by Bomber",
+            "Killed by The Dweller"
     };
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG), strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -88,7 +135,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private Enemy autoAimSniperTarget = null;
 
     private int currentWeapon = WEAPON_EAGLE, lastFirearmWeapon = WEAPON_EAGLE, lastFirearmAmmo = -1, currentAmmo = -1;
-    private int killStreak = 0, killsThisGame = 0;
+    private int killStreak = 0, killsThisGame = 0, deathsThisGame = 0;
     private final int[] weaponShotsUsed = new int[ThriveWeaponPack.TOTAL_PLAYER_WEAPONS];
     private final int[] powerUpsUsed = new int[ThrivePowerUpPack.TOTAL_POWERUPS];
     private GroundPowerUp groundPowerUp = null;
@@ -98,6 +145,8 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private final List<ShadowSoldier> shadowSoldiers = new ArrayList<>();
     private long lastKillTime = 0, streakBannerUntil = 0;
     private String streakBannerText = "", lastDeathCause = "Killed in Action";
+    private long nextDwellerSpawnTime = 0L, dwellerWarningUntil = 0L;
+    private String dwellerWarningText = "";
 
     private static final int[] ALL_PLAYER_WEAPONS = {
             WEAPON_KNIFE, WEAPON_EAGLE, WEAPON_MACHINE_GUN, WEAPON_SHOTGUN,
@@ -115,8 +164,13 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             ThriveLegendWeaponPack.WEAPON_M249_SAW, ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL, ThriveLegendWeaponPack.WEAPON_STEYR_AUG,
             ThriveLegendWeaponPack.WEAPON_M202_FLASH
     };
-    private int revolverShotCounter = 0, garandShotCounter = 0, sawShotCounter = 0;
+    private int revolverShotCounter = 0, garandShotCounter = 0, sawShotCounter = 0, scytheKillCounter = 0;
     private final RectF rightWeaponCardRect = new RectF(), rightKnifeBtnRect = new RectF();
+    private final RectF rightMedkitBtnRect = new RectF(), rightShieldBtnRect = new RectF();
+    private int storedHealthKits = 3, storedShields = 3;
+    private float playerSyringePhase = 0f;
+    private boolean syringeInjectBurstDone = false;
+    private final List<HealPlus> healPlusEffects = new ArrayList<>();
     private final RectF weaponPickerPanelRect = new RectF();
     private final RectF[] weaponPickerSlotRects = new RectF[ALL_PLAYER_WEAPONS.length];
     private boolean weaponPickerOpen = false, weaponPillLongPressed = false;
@@ -396,6 +450,85 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     public void setGameListener(GameListener listener) { this.listener = listener; }
+    public void setMultiplayerListener(MultiplayerListener listener) { this.mpListener = listener; }
+    public boolean isMultiplayerMode() { return isMultiplayer; }
+
+    public void disableMultiplayerMode() {
+        isMultiplayer = false; isMpHost = false; mpMatchEnded = false;
+        mpLocalDead = false; mpRespawnUntilMs = 0L; mpSpawnProtectUntilMs = 0L;
+        p2pManager = null;
+        for (RemotePlayer rp : mpPlayers) rp.reset();
+        mpLatestStatePacket.set(null);
+        for (AtomicReference<String> ref : mpLatestClientInputs) ref.set(null);
+        mpEventQueue.clear();
+    }
+
+    public void removeMultiplayerPeer(int peerId) {
+        if (peerId >= 0 && peerId <= 3 && peerId != myMpSlotId) {
+            mpPlayers[peerId].reset();
+            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "PLAYER LEFT", Color.parseColor("#FB7185")));
+        }
+    }
+
+    public void startMultiplayerMatch(ThriveP2PManager manager, boolean asHost, int mySlotId,
+                                      long worldSeed, int difficulty, int durationSec,
+                                      String[] names, boolean[] females, boolean[] occupied) {
+        this.p2pManager = manager;
+        this.isMultiplayer = true;
+        this.isMpHost = asHost;
+        this.myMpSlotId = Math.max(0, Math.min(3, mySlotId));
+        this.mpWorldSeed = worldSeed;
+        this.mpMatchDurationMs = Math.max(30_000L, durationSec * 1000L);
+        this.currentDifficulty = difficulty;
+        this.mpMatchEnded = false;
+        this.mpLocalDead = false; this.mpRespawnUntilMs = 0L; this.mpSpawnProtectUntilMs = 0L;
+        this.mpLatestStatePacket.set(null);
+        for (AtomicReference<String> ref : mpLatestClientInputs) ref.set(null);
+        this.mpEventQueue.clear();
+
+        resetGame();
+
+        float[][] spawns = { {-76f * dp, -38f * dp}, {76f * dp, -38f * dp}, {-76f * dp, 56f * dp}, {76f * dp, 56f * dp} };
+        for (int s = 0; s < 4; s++) {
+            RemotePlayer rp = mpPlayers[s];
+            rp.reset();
+            rp.connected = (occupied != null && s < occupied.length && occupied[s]);
+            rp.name = (names != null && s < names.length && names[s] != null) ? names[s] : ("Player " + (s + 1));
+            rp.female = (females != null && s < females.length && females[s]);
+            float[] safe = pushOutOfObstacles(spawns[s][0], spawns[s][1], playerRadius);
+            rp.x = safe[0]; rp.y = safe[1]; rp.targetX = safe[0]; rp.targetY = safe[1]; rp.prevX = safe[0]; rp.prevY = safe[1];
+            if (rp.female) rp.hairChain.reset(rp.x, rp.y, 0f, playerRadius);
+            if (s == this.myMpSlotId) {
+                myPlayerName = rp.name;
+                isPlayerFemale = rp.female;
+                playerX = safe[0]; playerY = safe[1]; prevPlayerX = safe[0]; prevPlayerY = safe[1];
+                if (isPlayerFemale) playerHairChain.reset(playerX, playerY, playerAngle, playerRadius);
+            }
+        }
+
+        long now = System.currentTimeMillis();
+        playing = true; paused = false; gameOver = false;
+        lastEnemySpawnTime = now; lastCrateSpawnTime = now;
+        nextPowerUpSpawnTime = now + ThrivePowerUpPack.SPAWN_DELAY_MS;
+        nextDwellerSpawnTime = now + 20_000L;
+        dwellerWarningUntil = 0L; dwellerWarningText = "";
+        mpMatchEndAtMs = now + mpMatchDurationMs;
+        lastHudKey = "";
+        notifyMultiplayerHudIfChanged(now);
+        if (listener != null) listener.onGameStarted();
+        invalidate();
+    }
+
+    public void onP2PPacketReceived(int peerId, String msg) {
+        if (!isMultiplayer || msg == null || msg.isEmpty()) return;
+        if (msg.startsWith("S|")) {
+            mpLatestStatePacket.set(msg);
+        } else if (msg.startsWith("C|") && peerId >= 1 && peerId <= 3) {
+            mpLatestClientInputs[peerId].set(msg);
+        } else {
+            mpEventQueue.offer(peerId + "~" + msg);
+        }
+    }
     public void setVibrationEnabled(boolean enabled) { this.vibrationEnabled = enabled; }
     public void setMusicEnabled(boolean enabled) { this.musicEnabled = enabled; }
 
@@ -416,6 +549,9 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
 
     private float computeEnemySpeed(int enemyClass) {
         float waveScale = 0.92f + Math.min(0.48f, waveCounter * 0.012f);
+        if (enemyClass == ENEMY_DWELLER) {
+            return ((currentDifficulty == 0) ? 3.05f : (currentDifficulty == 1 ? 3.85f : 4.55f)) * dp;
+        }
         if (enemyClass == ENEMY_KNIFE_RUSHER) return 4.25f * dp * waveScale * ((currentDifficulty == 0) ? 0.58f : (currentDifficulty == 1 ? 0.96f : 1.28f));
         float gunMult = (currentDifficulty == 0) ? 0.65f : (currentDifficulty == 1 ? 1.0f : 1.25f);
         float[] baseSpds = { 4.25f, 2.70f, 2.40f, 2.25f, 1.85f, 2.50f, 2.00f, 2.35f, 2.45f, 2.15f };
@@ -472,17 +608,23 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     public void resetGame() {
-        score = 0; waveCounter = 0; killStreak = 0; killsThisGame = 0; garandShotCounter = 0; sawShotCounter = 0; lastDeathCause = "Killed in Action";
+        score = 0; waveCounter = 0; killStreak = 0; killsThisGame = 0; deathsThisGame = 0; garandShotCounter = 0; sawShotCounter = 0; scytheKillCounter = 0; lastDeathCause = "Killed in Action";
+        ThriveLegendWeaponPack.resetScytheRedGlow();
+        nextEnemyNetId = 1;
         for (int i = 0; i < weaponShotsUsed.length; i++) weaponShotsUsed[i] = 0;
         for (int i = 0; i < powerUpsUsed.length; i++) powerUpsUsed[i] = 0;
         groundPowerUp = null; activePowerUpType = -1; shadowKillsRemaining = 0;
         nextPowerUpSpawnTime = 0L; activePowerUpEndTime = 0L; pauseStartedAt = 0L;
+        nextDwellerSpawnTime = 0L; dwellerWarningUntil = 0L; dwellerWarningText = "";
         autoAimPowerUpTarget = null; shadowSoldiers.clear();
 
         playerX = 0f; playerY = 0f; playerVX = 0f; playerVY = 0f; playerAngle = 0f;
         prevPlayerX = 0f; prevPlayerY = 0f; playerVelX = 0f; playerVelY = 0f;
         playerHairChain.reset(playerX, playerY, playerAngle, playerRadius);
+        if (!isMultiplayer) { for (RemotePlayer rp : mpPlayers) rp.reset(); }
         playerHP = maxHP; playerShield = maxShield;
+        storedHealthKits = 3; storedShields = 3;
+        playerSyringePhase = 0f; syringeInjectBurstDone = false; healPlusEffects.clear();
         playerRadius = 24f * dp; playerSpeed = 4.7f * dp; worldRadius = 1150f * dp;
         playerWalkPhase = 0f; playerRecoilOffset = 0f; playerSlashPhase = 0f;
         camZoom = 1.0f; autoAimSniperTarget = null;
@@ -497,11 +639,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         shockwaves.clear(); obstacles.clear(); meadowGlades.clear(); grassPatches.clear(); stars.clear();
         outZoneDecorations.clear();
 
+        Random mapRng = isMultiplayer ? new Random(mpWorldSeed) : new Random();
         int attempts = 0;
         while (obstacles.size() < 26 && attempts < 200) {
             attempts++;
-            float angle = (float) (Math.random() * Math.PI * 2), dist = (175f * dp) + (float) Math.random() * (worldRadius - 265f * dp);
-            float ox = (float) Math.cos(angle) * dist, oy = (float) Math.sin(angle) * dist, or = (40f + (float) Math.random() * 26f) * dp;
+            float angle = (float) (mapRng.nextDouble() * Math.PI * 2), dist = (175f * dp) + mapRng.nextFloat() * (worldRadius - 265f * dp);
+            float ox = (float) Math.cos(angle) * dist, oy = (float) Math.sin(angle) * dist, or = (40f + mapRng.nextFloat() * 26f) * dp;
             boolean overlaps = false;
             for (Obstacle existing : obstacles) if (Math.hypot(ox - existing.x, oy - existing.y) < (or + existing.radius + 35f * dp)) { overlaps = true; break; }
             if (!overlaps) obstacles.add(new Obstacle(ox, oy, or));
@@ -549,6 +692,8 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             if (lastDamageTime > 0L) lastDamageTime += pausedMs;
             if (lastKillTime > 0L) lastKillTime += pausedMs;
             if (streakBannerUntil > 0L) streakBannerUntil += pausedMs;
+            if (nextDwellerSpawnTime > 0L) nextDwellerSpawnTime += pausedMs;
+            if (dwellerWarningUntil > 0L) dwellerWarningUntil += pausedMs;
             pauseStartedAt = 0L;
         }
         paused = false; touchCooldown = System.currentTimeMillis() + 300;
@@ -775,7 +920,85 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private void toggleKnifeQuickSwap() {
         if (currentWeapon == WEAPON_KNIFE) { currentWeapon = lastFirearmWeapon; currentAmmo = lastFirearmAmmo; }
         else { lastFirearmWeapon = currentWeapon; lastFirearmAmmo = currentAmmo; currentWeapon = WEAPON_KNIFE; currentAmmo = -1; }
-        triggerVibration(25); playBeep(ToneGenerator.TONE_PROP_ACK, 35);
+        triggerVibration(25); playBeep(ToneGenerator.TONE_PROP_ACK, 35);}
+
+    private void useStoredHealthKit() {
+        if (gameOver || paused || (isMultiplayer && mpLocalDead)) return;
+        if (storedHealthKits <= 0) {
+            playBeep(ToneGenerator.TONE_PROP_NACK, 25);
+            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "NO MEDKITS", Color.parseColor("#94A3B8")));
+            return;
+        }
+        if (playerHP >= maxHP) {
+            playBeep(ToneGenerator.TONE_PROP_NACK, 25);
+            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "HP FULL", Color.parseColor("#4ADE80")));
+            return;
+        }
+        if (playerSyringePhase > 0.05f) return;
+        storedHealthKits--;
+        applyHealthKitHeal(false);
+    }
+
+        private void applyHealthKitHeal(boolean fromAutoPickup) {
+            boolean isLowHp = (playerHP < maxHP * 0.30f);
+            float healAmt = maxHP * 0.50f; // 1 health kit recharges half (50%) of max health
+            playerHP = Math.min(maxHP, playerHP + healAmt);
+            if (isMultiplayer && !isMpHost && p2pManager != null) p2pManager.sendToPeer(0, "HEAL|0");
+
+            if (isLowHp) {
+                // Below 30% HP -> play syringe punch-in animation (player can keep running!)
+                playerSyringePhase = 1.0f;
+                syringeInjectBurstDone = false;
+                triggerVibration(30);
+                playBeep(ToneGenerator.TONE_PROP_ACK, 45);
+                floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+50 HP", Color.parseColor("#4ADE80")));
+            } else {
+                // >= 30% HP -> no syringe animation, show crisp green '+' healing effect
+                spawnGreenHealPlusBurst(playerX, playerY, 9);
+                shockwaves.add(new Shockwave(playerX, playerY, 52f * dp, Color.parseColor("#4ADE80")));
+                triggerVibration(22);
+                playBeep(ToneGenerator.TONE_PROP_ACK, 40);
+                floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+50 HP", Color.parseColor("#4ADE80")));
+            }
+        }
+
+        private void useStoredShield() {
+            if (gameOver || paused || (isMultiplayer && mpLocalDead)) return;
+            if (storedShields <= 0) {
+                playBeep(ToneGenerator.TONE_PROP_NACK, 25);
+                floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "NO SHIELDS", Color.parseColor("#94A3B8")));
+                return;
+            }
+            if (playerShield >= maxShield) {
+                playBeep(ToneGenerator.TONE_PROP_NACK, 25);
+                floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "SHIELD FULL", Color.parseColor("#38BDF8")));
+                return;
+            }
+            storedShields--;
+            applyShieldFullRecharge(false);
+        }
+
+        private void applyShieldFullRecharge(boolean fromAutoPickup) {
+            playerShield = maxShield; // Full shield recharge
+            if (isMultiplayer && !isMpHost && p2pManager != null) p2pManager.sendToPeer(0, "HEAL|1");
+            shockwaves.add(new Shockwave(playerX, playerY, 54f * dp, Color.parseColor("#29B6F6")));
+            createExplosion(playerX, playerY, Color.parseColor("#38BDF8"), 7);
+            triggerVibration(25);
+            playBeep(ToneGenerator.TONE_PROP_ACK, 40);
+            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "SHIELD FULL", Color.parseColor("#38BDF8")));
+        }
+
+        private void spawnGreenHealPlusBurst(float cx, float cy, int count) {
+            for (int i = 0; i < count; i++) {
+                float ang = (float) (Math.random() * Math.PI * 2);
+                float dist = playerRadius * (0.35f + (float) Math.random() * 0.95f);
+                float sx = cx + (float) Math.cos(ang) * dist;
+                float sy = cy + (float) Math.sin(ang) * dist;
+                float vx = (float) ((Math.random() - 0.5) * 0.9f * dp);
+                float vy = -(1.1f + (float) Math.random() * 1.4f) * dp;
+                float sz = (4.2f + (float) Math.random() * 3.0f) * dp;
+                healPlusEffects.add(new HealPlus(sx, sy, vx, vy, sz, 26 + (int) (Math.random() * 12)));
+        }
     }
 
     private long getCurrentWeaponCooldown() {
@@ -868,10 +1091,13 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                     return true;
                 }
                 if (rightKnifeBtnRect.contains(tx, ty)) { toggleKnifeQuickSwap(); return true; }
+                if (rightMedkitBtnRect.contains(tx, ty)) { useStoredHealthKit(); return true; }
+                if (rightShieldBtnRect.contains(tx, ty)) { useStoredShield(); return true; }
                 if (!playing) {
                     long startNow = System.currentTimeMillis();
                     playing = true; lastEnemySpawnTime = startNow; lastCrateSpawnTime = startNow;
                     nextPowerUpSpawnTime = startNow + ThrivePowerUpPack.SPAWN_DELAY_MS;
+                    nextDwellerSpawnTime = startNow + 20_000L;
                     if (listener != null) listener.onGameStarted();
                 }
                 if (tx < screenW * 0.5f && movePointerId == -1) {
@@ -933,12 +1159,281 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         return true;
     }
 
+    private boolean hasActiveDweller() {
+        for (int i = 0; i < enemies.size(); i++) {
+            if (enemies.get(i).type == ENEMY_DWELLER) return true;
+        }
+        return false;
+    }
+
+    private void speakDwellerWarning() {
+        if (!musicEnabled) return;
+        if (ttsReady && announcerTts != null) {
+            try {
+                announcerTts.setPitch(0.48f);
+                announcerTts.setSpeechRate(0.95f);
+                String msg = "Warning! Dweller got a weapon, be careful";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    announcerTts.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "dweller_" + System.nanoTime());
+                } else {
+                    announcerTts.speak(msg, TextToSpeech.QUEUE_FLUSH, null);
+                }
+            } catch (Exception ignored) {}
+        }
+        // Low ominous warning siren pulse on audioExecutor
+        if (audioExecutor != null) {
+            audioExecutor.execute(() -> {
+                AudioTrack track = null;
+                try {
+                    final int sr = 16000, durMs = 460, n = (sr * durMs) / 1000;
+                    short[] pcm = new short[n];
+                    double ph1 = 0.0, ph2 = 0.0;
+                    for (int i = 0; i < n; i++) {
+                        double p = (double) i / n;
+                        double env = Math.sin(Math.min(1.0, p / 0.12) * Math.PI * 0.5) * Math.pow(1.0 - p, 0.7);
+                        double f = 92.0 - 26.0 * p;
+                        ph1 += (2.0 * Math.PI * f) / sr;
+                        ph2 += (2.0 * Math.PI * (f * 2.5)) / sr;
+                        double w = Math.tanh((Math.sin(ph1) * 0.85 + Math.sin(ph2) * 0.40) * 2.2) * env;
+                        pcm[i] = (short) (w * 24000);
+                    }
+                    int bytes = n * 2;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        track = new AudioTrack.Builder()
+                                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                                .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                                .setBufferSizeInBytes(bytes).setTransferMode(AudioTrack.MODE_STATIC).build();
+                    } else {
+                        track = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, bytes, AudioTrack.MODE_STATIC);
+                    }
+                    track.write(pcm, 0, n); track.play(); Thread.sleep(durMs + 25L);
+                } catch (Exception ignored) {
+                } finally {
+                    if (track != null) { try { track.stop(); } catch (Exception ignored) {} try { track.release(); } catch (Exception ignored) {} }
+                }
+            });
+        }
+    }
+
+    private void spawnDweller() {
+        if (hasActiveDweller()) return;
+        // Guarantee at least one weapon crate exists on the ground for the Dweller to seek
+        boolean hasWeaponCrate = false;
+        for (Pickup pk : pickups) if (pk.kind >= 2) { hasWeaponCrate = true; break; }
+        if (!hasWeaponCrate) {
+            float wa = (float) (Math.random() * Math.PI * 2), wd = (240f + (float) Math.random() * 280f) * dp;
+            float[] wp = pushOutOfObstacles((float) Math.cos(wa) * wd, (float) Math.sin(wa) * wd, 24f * dp);
+            pickups.add(new Pickup(wp[0], wp[1], 2 + (int) (Math.random() * 37)));
+        }
+
+        float spawnAngle = (float) (Math.random() * Math.PI * 2);
+        float spawnDist = Math.max(screenW, screenH) * 0.66f;
+        float ex = playerX + (float) Math.cos(spawnAngle) * spawnDist;
+        float ey = playerY + (float) Math.sin(spawnAngle) * spawnDist;
+        float cDist = (float) Math.hypot(ex, ey);
+        if (cDist > worldRadius - 70f * dp) {
+            ex = (ex / cDist) * (worldRadius - 80f * dp);
+            ey = (ey / cDist) * (worldRadius - 80f * dp);
+        }
+
+        float baseR = 22f * dp;
+        // Killable in cute hoodie form if the player spots & hunts it early!
+        float hoodieHp = (currentDifficulty == 0) ? 65f : (currentDifficulty == 1 ? 95f : 130f);
+        float[] safe = pushOutOfObstacles(ex, ey, baseR);
+        Enemy dw = new Enemy(safe[0], safe[1], baseR, hoodieHp, computeEnemySpeed(ENEMY_DWELLER), ENEMY_DWELLER);
+        dw.netId = nextEnemyNetId++;
+        dw.dwellerBaseRadius = baseR;
+        dw.dwellerState = 0; // Starts in cute red hoodie, slowly seeking nearest weapon
+        dw.dwellerWeapon = WEAPON_EAGLE;
+        dw.isFemale = Math.random() < 0.5;
+        if (dw.isFemale) {
+            dw.hairChain = new ThriveCharacterRenderer.HairPhysicsChain();
+            dw.hairChain.reset(dw.x, dw.y, dw.angle, dw.radius);
+        }
+        enemies.add(dw);
+        nextDwellerSpawnTime = 0L; // Only 1 Dweller at a time; 30s timer starts after this one dies
+        floatingTexts.add(new FloatingText(dw.x, dw.y - dw.radius - 8f * dp, "A DWELLER APPEARED...", Color.parseColor("#FB7185")));
+    }
+
+    private boolean isDwellerMeleeWeapon(int w) {
+        return w == WEAPON_KNIFE || w == ThriveRealWeaponPack.WEAPON_KATANA || ThriveLegendWeaponPack.isLegendMeleeWeapon(w);
+    }
+
+    private long getDwellerWeaponCooldownMs(int w) {
+        float diffMult = (currentDifficulty == 0) ? 1.50f : (currentDifficulty == 1 ? 1.00f : 0.72f);
+        long base;
+        if (isDwellerMeleeWeapon(w)) base = 460L;
+        else if (w == WEAPON_FLAMETHROWER || w == ThriveWeaponPack.WEAPON_ACID_SPRAYER || w == ThriveWeaponPack.WEAPON_MINIGUN) base = 240L;
+        else if (w == WEAPON_MACHINE_GUN || w == ThriveWeaponPack.WEAPON_DUAL_SMG || w == ThriveRealWeaponPack.WEAPON_P90
+                || w == ThriveRealWeaponPack.WEAPON_VECTOR || w == ThriveLegendWeaponPack.WEAPON_MP5SD || w == ThriveLegendWeaponPack.WEAPON_M249_SAW) base = 290L;
+        else if (w == ThriveRealWeaponPack.WEAPON_AK47 || w == ThriveRealWeaponPack.WEAPON_M4A1 || w == ThriveRealWeaponPack.WEAPON_TOMMY
+                || w == ThriveLegendWeaponPack.WEAPON_STEYR_AUG || w == ThriveWeaponPack.WEAPON_CRYO_CANNON) base = 420L;
+        else if (w == WEAPON_EAGLE || w == ThriveRealWeaponPack.WEAPON_REVOLVER || w == ThriveLegendWeaponPack.WEAPON_M1_GARAND
+                || w == ThriveWeaponPack.WEAPON_PLASMA_RIFLE || w == ThriveWeaponPack.WEAPON_CROSSBOW) base = 760L;
+        else if (w == WEAPON_SHOTGUN || w == ThriveRealWeaponPack.WEAPON_AA12 || w == ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL
+                || w == WEAPON_LASER || w == WEAPON_ELECTRIC || w == ThriveWeaponPack.WEAPON_SAWBLADE) base = 1150L;
+        else base = 1650L; // Sniper, Barrett, Railgun, Rocket, Grenade, Gravity, Javelin, M202 FLASH
+        return Math.max(150L, (long) (base * diffMult));
+    }
+
+    private void fireDwellerWeapon(Enemy e, float targetAngle, int targetSlotId, float tgtX, float tgtY) {
+        int w = e.dwellerWeapon;
+        float cos = (float) Math.cos(targetAngle), sin = (float) Math.sin(targetAngle);
+        float bx = e.x + cos * (e.radius * 1.45f) - sin * (e.radius * 0.24f);
+        float by = e.y + sin * (e.radius * 1.45f) + cos * (e.radius * 0.24f);
+        // Moderate on Easy, Hard on Medium, Very Difficult on Difficult
+        float dmgMult = (currentDifficulty == 0) ? 0.62f : (currentDifficulty == 1 ? 0.96f : 1.32f);
+        float spdMult = (currentDifficulty == 0) ? 0.78f : (currentDifficulty == 1 ? 1.00f : 1.18f);
+        String cause = "Killed by The Dweller (" + getWeaponShortName(w) + ")";
+
+        // 1. ALL MELEE WEAPONS (Knife, Katana, Urumi, Hammer, Axe, Scythe)
+        if (isDwellerMeleeWeapon(w)) {
+            e.slashPhase = 1.0f;
+            float reach = (w == WEAPON_KNIFE ? 95f : (w == ThriveLegendWeaponPack.WEAPON_URUMI || w == ThriveLegendWeaponPack.WEAPON_SCYTHE ? 148f : 130f)) * dp;
+            shockwaves.add(new Shockwave(e.x + cos * (e.radius * 0.9f), e.y + sin * (e.radius * 0.9f), reach * 0.7f, Color.parseColor("#EF4444")));
+            if (Math.hypot(tgtX - e.x, tgtY - e.y) <= reach + playerRadius) {
+                float mDmg = (w == ThriveLegendWeaponPack.WEAPON_HAMMER ? 24f : (w == ThriveLegendWeaponPack.WEAPON_AXE || w == ThriveRealWeaponPack.WEAPON_KATANA ? 20f : 16f)) * dmgMult;
+                createExplosion(tgtX, tgtY, Color.parseColor("#EF4444"), 9);
+                if (targetSlotId > 0) damagePeerOnHost(targetSlotId, mDmg);
+                else damagePlayer(mDmg, cause);
+            }
+            if (enemySoundEnabled) playSynthesizedWeaponSound(w, 0);
+            return;
+        }
+
+        e.recoilOffset = 5.5f * dp;
+
+        // 2. INSTANT BEAMS & CHAIN LIGHTNING (Laser, Railgun, Electric)
+        if (w == WEAPON_LASER || w == ThriveWeaponPack.WEAPON_RAILGUN) {
+            float maxDist = (w == ThriveWeaponPack.WEAPON_RAILGUN ? 720f : 560f) * dp;
+            float actualDist = maxDist;
+            if (w == WEAPON_LASER) {
+                for (Obstacle ob : obstacles) {
+                    float ox = ob.x - bx, oy = ob.y - by, proj = ox * cos + oy * sin;
+                    if (proj > 0 && proj < actualDist && Math.abs(-ox * sin + oy * cos) < ob.radius * 0.80f) actualDist = proj;
+                }
+            }
+            laserBeams.add(new LaserBeam(bx, by, bx + cos * actualDist, by + sin * actualDist,
+                    w == WEAPON_LASER ? Color.parseColor("#FF2A55") : Color.parseColor("#38BDF8")));
+            float tx = tgtX - bx, ty = tgtY - by, proj = tx * cos + ty * sin;
+            if (proj > 0 && proj <= actualDist + playerRadius && Math.abs(-tx * sin + ty * cos) <= playerRadius + 10f * dp) {
+                float bDmg = (w == ThriveWeaponPack.WEAPON_RAILGUN ? 28f : 18f) * dmgMult;
+                createExplosion(tgtX, tgtY, Color.parseColor("#EF4444"), 8);
+                if (targetSlotId > 0) damagePeerOnHost(targetSlotId, bDmg);
+                else damagePlayer(bDmg, cause);
+            }
+            if (enemySoundEnabled) playSynthesizedWeaponSound(w, 0);
+            return;
+        }
+        if (w == WEAPON_ELECTRIC) {
+            if (Math.hypot(tgtX - bx, tgtY - by) <= 320f * dp) {
+                lightningBolts.add(new LightningBolt(bx, by, tgtX, tgtY, dp));
+                createExplosion(tgtX, tgtY, Color.parseColor("#38BDF8"), 7);
+                if (targetSlotId > 0) damagePeerOnHost(targetSlotId, 17f * dmgMult);
+                else damagePlayer(17f * dmgMult, cause);
+                if (enemySoundEnabled) playSynthesizedElectricZap(1);
+            }
+            return;
+        }
+
+        // 3. MULTI-PELLET SHOTGUNS (Shotgun, AA-12, Double Barrel)
+        if (w == WEAPON_SHOTGUN || w == ThriveRealWeaponPack.WEAPON_AA12 || w == ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL) {
+            int pellets = (w == ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL) ? 7 : 5;
+            float spread = (w == ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL) ? 0.52f : 0.40f;
+            float bSpd = 9.0f * dp * spdMult;
+            for (int i = 0; i < pellets; i++) {
+                float a = targetAngle - spread * 0.5f + (spread * i / (pellets - 1));
+                bullets.add(new Bullet(bx, by, (float) Math.cos(a) * bSpd, (float) Math.sin(a) * bSpd, 4.8f * dp, 8.5f * dmgMult, false, w, 46, cause));
+            }
+            spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#FB923C"), 8);
+            if (enemySoundEnabled) playSynthesizedWeaponSound(w, 0);
+            return;
+        }
+
+        // 4. FLAMETHROWER / ACID / CRYO STREAMS
+        if (w == WEAPON_FLAMETHROWER || w == ThriveWeaponPack.WEAPON_ACID_SPRAYER || w == ThriveWeaponPack.WEAPON_CRYO_CANNON) {
+            int cnt = (w == ThriveWeaponPack.WEAPON_CRYO_CANNON) ? 1 : 2;
+            float fSpd = (w == ThriveWeaponPack.WEAPON_CRYO_CANNON ? 10.2f : 7.0f) * dp * spdMult;
+            for (int i = 0; i < cnt; i++) {
+                float fa = targetAngle + (float) ((Math.random() - 0.5) * 0.24f);
+                bullets.add(new Bullet(bx, by, (float) Math.cos(fa) * fSpd, (float) Math.sin(fa) * fSpd, 7.0f * dp, 9.5f * dmgMult, false, w, 36, cause));
+            }
+            if (enemySoundEnabled) playSynthesizedWeaponSound(w, 0);
+            return;
+        }
+
+        // 5. EXPLOSIVES, LAUNCHERS & GRAVITY ORB (Rocket, Grenade Launcher, Javelin, M202 FLASH, Gravity)
+        if (w == WEAPON_ROCKET || w == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER || w == ThriveRealWeaponPack.WEAPON_JAVELIN
+                || w == ThriveLegendWeaponPack.WEAPON_M202_FLASH || w == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
+            float bSpd = (w == ThriveWeaponPack.WEAPON_GRAVITY_GUN ? 5.6f : (w == ThriveRealWeaponPack.WEAPON_JAVELIN ? 7.4f : 8.6f)) * dp * spdMult;
+            int shots = (w == ThriveLegendWeaponPack.WEAPON_M202_FLASH) ? 2 : 1;
+            for (int s = 0; s < shots; s++) {
+                float off = (shots == 2) ? ((s == 0 ? -7f : 7f) * dp) : 0f;
+                Bullet b = new Bullet(bx - sin * off, by + cos * off, cos * bSpd, sin * bSpd, 8.5f * dp, 24f * dmgMult, false, w, 105, cause);
+                if (w == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) b.bouncesLeft = 2;
+                bullets.add(b);
+            }
+            spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#EF4444"), 9);
+            if (enemySoundEnabled) playSynthesizedWeaponSound(w, 0);
+            return;
+        }
+
+        // 6. SAWBLADE RICOCHET DISC
+        if (w == ThriveWeaponPack.WEAPON_SAWBLADE) {
+            float bSpd = 11.8f * dp * spdMult;
+            Bullet saw = new Bullet(bx, by, cos * bSpd, sin * bSpd, 9.0f * dp, 18f * dmgMult, false, w, 105, cause);
+            saw.bouncesLeft = 3;
+            bullets.add(saw);
+            spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#F43F5E"), 6);
+            if (enemySoundEnabled) playSynthesizedWeaponSound(w, 0);
+            return;
+        }
+
+        // 7. ALL REMAINING FIREARMS (Snipers, Barrett, Rifles, SMGs, Pistols, Crossbow, Plasma, Dual SMG, Burst)
+        boolean isHeavySniper = (w == WEAPON_SNIPER || w == ThriveRealWeaponPack.WEAPON_BARRETT);
+        boolean isBurst = (w == ThriveRealWeaponPack.WEAPON_M4A1 || w == ThriveWeaponPack.WEAPON_DUAL_SMG || w == ThriveRealWeaponPack.WEAPON_VECTOR);
+        int shots = (w == ThriveRealWeaponPack.WEAPON_M4A1) ? 3 : (isBurst ? 2 : 1);
+        float bSpd = (isHeavySniper ? 16.5f : (w == ThriveWeaponPack.WEAPON_PLASMA_RIFLE ? 8.8f : 11.2f)) * dp * spdMult;
+        float dmg = (isHeavySniper ? 28f : (w == ThriveWeaponPack.WEAPON_CROSSBOW || w == ThriveRealWeaponPack.WEAPON_REVOLVER || w == ThriveLegendWeaponPack.WEAPON_M1_GARAND ? 19f : (isBurst ? 9.5f : 13.5f))) * dmgMult;
+        for (int k = 0; k < shots; k++) {
+            float sp = targetAngle + (float) ((Math.random() - 0.5) * (isHeavySniper ? 0.02f : 0.10f));
+            float offBack = k * 10f * dp;
+            bullets.add(new Bullet(bx - cos * offBack, by - sin * offBack, (float) Math.cos(sp) * bSpd, (float) Math.sin(sp) * bSpd,
+                    isHeavySniper ? 6.2f * dp : 5.0f * dp, dmg, false, w, 92, cause));
+        }
+        if (isHeavySniper) laserBeams.add(new LaserBeam(bx, by, bx + cos * 580f * dp, by + sin * 580f * dp, Color.parseColor("#66EF4444")));
+        spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#FDE047"), isHeavySniper ? 8 : 4);
+        if (enemySoundEnabled) playSynthesizedWeaponSound(w, 0);
+    }
+
     private void spawnEnemy() {
-        // 45% of spawns appear ahead/flanking the player's running direction to prevent circle-kiting
+        // In Multiplayer, pick a random alive squad member (Host or any connected Friend 1..3) as spawn anchor
+        int chosenSlot = 0;
+        float anchorX = playerX, anchorY = playerY, anchorVX = playerVelX, anchorVY = playerVelY;
+        if (isMultiplayer && isMpHost) {
+            int[] aliveSlots = new int[4];
+            int aliveCount = 0;
+            if (!mpLocalDead) aliveSlots[aliveCount++] = 0;
+            for (int s = 1; s <= 3; s++) {
+                if (mpPlayers[s].connected && !mpPlayers[s].dead) {
+                    aliveSlots[aliveCount++] = s;
+                }
+            }
+            if (aliveCount > 0) {
+                chosenSlot = aliveSlots[(int) (Math.random() * aliveCount)];
+                if (chosenSlot > 0) {
+                    RemotePlayer rp = mpPlayers[chosenSlot];
+                    anchorX = rp.x; anchorY = rp.y;
+                    anchorVX = rp.velX; anchorVY = rp.velY;
+                }
+            }
+        }
+
+        // 45% of spawns appear ahead/flanking the chosen player's running direction to prevent circle-kiting
         float spawnAngle;
-        float pSpd = (float) Math.hypot(playerVelX, playerVelY);
+        float pSpd = (float) Math.hypot(anchorVX, anchorVY);
         if (pSpd > 0.6f * dp && Math.random() < 0.45) {
-            float runAngle = (float) Math.atan2(playerVelY, playerVelX);
+            float runAngle = (float) Math.atan2(anchorVY, anchorVX);
             spawnAngle = runAngle + (float) ((Math.random() - 0.5) * 1.9);
         } else {
             spawnAngle = (float) (Math.random() * Math.PI * 2);
@@ -946,8 +1441,8 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
 
         // Avoid spawning on top of another enemy
         float spawnDist = Math.max(screenW, screenH) * 0.72f;
-        float ex = playerX + (float) Math.cos(spawnAngle) * spawnDist;
-        float ey = playerY + (float) Math.sin(spawnAngle) * spawnDist;
+        float ex = anchorX + (float) Math.cos(spawnAngle) * spawnDist;
+        float ey = anchorY + (float) Math.sin(spawnAngle) * spawnDist;
         for (int tries = 0; tries < 5; tries++) {
             boolean crowded = false;
             for (Enemy other : enemies) {
@@ -955,8 +1450,8 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             }
             if (!crowded) break;
             spawnAngle += 0.9f;
-            ex = playerX + (float) Math.cos(spawnAngle) * spawnDist;
-            ey = playerY + (float) Math.sin(spawnAngle) * spawnDist;
+            ex = anchorX + (float) Math.cos(spawnAngle) * spawnDist;
+            ey = anchorY + (float) Math.sin(spawnAngle) * spawnDist;
         }
 
         float distFromCenter = (float) Math.hypot(ex, ey);
@@ -977,7 +1472,11 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         float[] baseHps = { 45f, 55f, 78f, 88f, 135f, 95f, 65f, 75f, 82f, 115f };
         float radius = radii[enemyClass] * dp, hp = baseHps[enemyClass] * hpMult;
         float[] safeSpawn = pushOutOfObstacles(ex, ey, radius);
-        enemies.add(new Enemy(safeSpawn[0], safeSpawn[1], radius, hp, computeEnemySpeed(enemyClass), enemyClass));
+
+        Enemy spawned = new Enemy(safeSpawn[0], safeSpawn[1], radius, hp, computeEnemySpeed(enemyClass), enemyClass);
+        spawned.netId = nextEnemyNetId++;
+        spawned.targetSlotId = chosenSlot;
+        enemies.add(spawned);
         waveCounter++;
     }
 
@@ -1008,10 +1507,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 float angleDiff = (float) Math.atan2(Math.sin(angleToEnemy - playerAngle), Math.cos(angleToEnemy - playerAngle));
                 if (Math.abs(angleDiff) <= 1.25f || dist <= playerRadius + e.radius + 18f * dp) {
                     float dmg = (e.type == ENEMY_KNIFE_RUSHER) ? 65f : 55f;
-                    e.hp -= dmg; createExplosion(e.x, e.y, Color.parseColor("#38BDF8"), 9);
+                    createExplosion(e.x, e.y, Color.parseColor("#38BDF8"), 9);
                     floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "SLASH -" + (int) dmg, Color.parseColor("#38BDF8")));
-                    if (dist > 1f) { e.x += (dx / dist) * 14f * dp; e.y += (dy / dist) * 14f * dp; resolveEntityObstacleCollisions(false, e); }
-                    if (e.hp <= 0) handleEnemyDefeated(i, e);
+                    if (!isMultiplayer || isMpHost) {
+                        if (dist > 1f) { e.x += (dx / dist) * 14f * dp; e.y += (dy / dist) * 14f * dp; resolveEntityObstacleCollisions(false, e); }
+                    }
+                    applyOrReportPlayerHit(i, e, dmg, 0);
                 }
             }
         }
@@ -1034,9 +1535,9 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 if (e.type == ENEMY_KNIFE_RUSHER && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
                     e.slashPhase = 1.0f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); continue;
                 }
-                e.hp -= 75f; createExplosion(e.x, e.y, Color.parseColor("#00F5D4"), 7);
+                createExplosion(e.x, e.y, Color.parseColor("#00F5D4"), 7);
                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "-75 LASER", Color.parseColor("#00F5D4")));
-                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                applyOrReportPlayerHit(i, e, 75f, 0);
             }
         }
     }
@@ -1067,9 +1568,9 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 target.slashPhase = 1.0f; floatingTexts.add(new FloatingText(target.x, target.y - target.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); continue;
             }
             float dmg = Math.round(58f * Math.pow(0.82, c));
-            target.hp -= dmg; createExplosion(target.x, target.y, Color.parseColor("#38BDF8"), 8);
+            createExplosion(target.x, target.y, Color.parseColor("#38BDF8"), 8);
             floatingTexts.add(new FloatingText(target.x, target.y - target.radius, "ZAP -" + (int) dmg, Color.parseColor("#7DD3FC")));
-            if (target.hp <= 0) handleEnemyDefeated(idx, target);
+            applyOrReportPlayerHit(idx, target, dmg, 0);
         }
     }
 
@@ -1097,11 +1598,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 if (e.type == ENEMY_KNIFE_RUSHER && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
                     e.slashPhase = 1.0f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); continue;
                 }
-                e.hp -= 170f;
                 shockwaves.add(new Shockwave(e.x, e.y, 44f * dp, Color.parseColor("#38BDF8")));
                 createExplosion(e.x, e.y, Color.parseColor("#38BDF8"), 10);
                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "RAIL -170!", Color.parseColor("#38BDF8")));
-                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                applyOrReportPlayerHit(i, e, 170f, 0);
             }
         }
     }
@@ -1173,13 +1673,13 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             Enemy e = enemies.get(i);
             float dx = e.x - playerX, dy = e.y - playerY, dist = (float) Math.hypot(dx, dy);
             if (dist <= whipReach + e.radius) {
-                e.hp -= 95f;
-                e.bleedTicks = Math.min(200, e.bleedTicks + 110);
                 createExplosion(e.x, e.y, Color.parseColor("#E2E8F0"), 6);
                 createExplosion(e.x, e.y, Color.parseColor("#DC2626"), 5);
                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "SLASH -95", Color.parseColor("#F8FAFC")));
-                if (dist > 1f) { e.x += (dx / dist) * 12f * dp; e.y += (dy / dist) * 12f * dp; resolveEntityObstacleCollisions(false, e); }
-                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                if (!isMultiplayer || isMpHost) {
+                    if (dist > 1f) { e.x += (dx / dist) * 12f * dp; e.y += (dy / dist) * 12f * dp; resolveEntityObstacleCollisions(false, e); }
+                }
+                applyOrReportPlayerHit(i, e, 95f, 4);
             }
         }
     }
@@ -1206,14 +1706,14 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             Enemy e = enemies.get(i);
             float dx = e.x - slamX, dy = e.y - slamY, dist = (float) Math.hypot(dx, dy);
             if (dist <= slamRadius + e.radius) {
-                e.hp -= 145f;
-                e.freezeTicks = Math.max(e.freezeTicks, 75); // Heavy concussive stun
                 createExplosion(e.x, e.y, Color.parseColor("#F59E0B"), 10);
                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "CRUSH -145!", Color.parseColor("#E2E8F0")));
-                float pdx = e.x - playerX, pdy = e.y - playerY, pDist = Math.max(1f, (float) Math.hypot(pdx, pdy));
-                e.x += (pdx / pDist) * 32f * dp; e.y += (pdy / pDist) * 32f * dp;
-                resolveEntityObstacleCollisions(false, e);
-                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                if (!isMultiplayer || isMpHost) {
+                    float pdx = e.x - playerX, pdy = e.y - playerY, pDist = Math.max(1f, (float) Math.hypot(pdx, pdy));
+                    e.x += (pdx / pDist) * 32f * dp; e.y += (pdy / pDist) * 32f * dp;
+                    resolveEntityObstacleCollisions(false, e);
+                }
+                applyOrReportPlayerHit(i, e, 145f, 1);
             }
         }
     }
@@ -1243,12 +1743,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 float aToE = (float) Math.atan2(dy, dx);
                 float aDiff = (float) Math.atan2(Math.sin(aToE - playerAngle), Math.cos(aToE - playerAngle));
                 if (Math.abs(aDiff) <= 1.25f || dist <= playerRadius + e.radius + 20f * dp) {
-                    e.hp -= 125f;
-                    e.bleedTicks = Math.min(240, e.bleedTicks + 160);
                     createExplosion(e.x, e.y, Color.parseColor("#DC2626"), 11);
                     floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "CLEAVE -125", Color.parseColor("#EF4444")));
-                    if (dist > 1f) { e.x += (dx / dist) * 20f * dp; e.y += (dy / dist) * 20f * dp; resolveEntityObstacleCollisions(false, e); }
-                    if (e.hp <= 0) handleEnemyDefeated(i, e);
+                    if (!isMultiplayer || isMpHost) {
+                        if (dist > 1f) { e.x += (dx / dist) * 20f * dp; e.y += (dy / dist) * 20f * dp; resolveEntityObstacleCollisions(false, e); }
+                    }
+                    applyOrReportPlayerHit(i, e, 125f, 4);
                 }
             }
         }
@@ -1280,21 +1780,26 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 if (Math.abs(aDiff) <= 1.38f || dist <= playerRadius + e.radius + 22f * dp) {
                     boolean execute = (e.hp / Math.max(1f, e.maxHp)) <= 0.35f;
                     float dmg = execute ? (e.hp + 10f) : 105f;
-                    e.hp -= dmg;
                     createExplosion(e.x, e.y, Color.parseColor("#A855F7"), 10);
                     floatingTexts.add(new FloatingText(e.x, e.y - e.radius, execute ? "REAPED!" : "REAP -105", Color.parseColor("#C084FC")));
-                    // Subtle hook pull inward if survived
-                    if (e.hp > 0 && dist > playerRadius + e.radius + 24f * dp) {
-                        e.x -= (dx / dist) * 16f * dp; e.y -= (dy / dist) * 16f * dp;
-                        resolveEntityObstacleCollisions(false, e);
-                    }
-                    if (e.hp <= 0) {
-                        handleEnemyDefeated(i, e);
+                    if (applyOrReportPlayerHit(i, e, dmg, 0)) {
                         playerHP = Math.min(maxHP, playerHP + 5f);
                         floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+5 HP", Color.parseColor("#4ADE80")));
+                        registerScytheKill();
                     }
                 }
             }
+        }
+    }
+
+    private void registerScytheKill() {
+        scytheKillCounter++;
+        if (scytheKillCounter % 5 == 0) {
+            ThriveLegendWeaponPack.triggerScytheRedGlow(System.currentTimeMillis());
+            shockwaves.add(new Shockwave(playerX, playerY, 85f * dp, Color.parseColor("#EF4444")));
+            createExplosion(playerX, playerY, Color.parseColor("#DC2626"), 14);
+            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius - 14f * dp, "CRIMSON REAPER!", Color.parseColor("#EF4444")));
+            triggerVibration(55);
         }
     }
 
@@ -1323,7 +1828,144 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
     }
 
+    // statusFlag: 0 = none, 1 = freeze/stun, 2 = poison, 3 = burn, 4 = bleed
+    private boolean applyOrReportPlayerHit(int enemyIndex, Enemy e, float dmg, int statusFlag) {
+        if (isMultiplayer && !isMpHost) {
+            if (p2pManager != null && e.netId > 0 && dmg > 0f) {
+                p2pManager.sendToPeer(0, "CH|" + e.netId + "|" + Math.max(1, Math.round(dmg)) + "|" + statusFlag);
+            }
+            // Instant local HP bar dip while Host processes the kill
+            e.hp = Math.max(1f, e.hp - dmg);
+            return false;
+        }
+        e.hp -= dmg;
+        if (statusFlag == 1) e.freezeTicks = Math.max(e.freezeTicks, 120);
+        else if (statusFlag == 2) { e.poisonTicks = Math.min(240, e.poisonTicks + 140); e.poisonDmgPerTick = 0.40f; }
+        else if (statusFlag == 3) e.burnTicks = Math.min(240, e.burnTicks + 120);
+        else if (statusFlag == 4) e.bleedTicks = Math.min(240, e.bleedTicks + 140);
+        if (e.hp <= 0) {
+            handleEnemyDefeated(enemyIndex, e);
+            return true;
+        }
+        return false;
+    }
+
+    private void applyClientHitOnHost(int peerId, int enemyNetId, float dmg, int statusFlag) {
+        if (!isMultiplayer || !isMpHost || peerId < 1 || peerId > 3) return;
+        RemotePlayer rp = mpPlayers[peerId];
+        if (!rp.connected || rp.dead) return;
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            if (e.netId == enemyNetId) {
+                e.hp -= dmg;
+                if (statusFlag == 1) e.freezeTicks = Math.max(e.freezeTicks, 120);
+                else if (statusFlag == 2) { e.poisonTicks = Math.min(240, e.poisonTicks + 140); e.poisonDmgPerTick = 0.40f; }
+                else if (statusFlag == 3) e.burnTicks = Math.min(240, e.burnTicks + 120);
+                else if (statusFlag == 4) e.bleedTicks = Math.min(240, e.bleedTicks + 140);
+                createExplosion(e.x, e.y, Color.parseColor("#38BDF8"), 5);
+                if (e.hp <= 0) {
+                    handleEnemyDefeatedBy(i, e, peerId);
+                    if (rp.weapon == ThriveLegendWeaponPack.WEAPON_SCYTHE) rp.hp = Math.min(maxHP, rp.hp + 5f);
+                }
+                break;
+            }
+        }
+    }
+
+    private void damagePeerOnHost(int slotId, float amount) {
+        if (!isMultiplayer || !isMpHost || slotId < 1 || slotId > 3) return;
+        RemotePlayer rp = mpPlayers[slotId];
+        long now = System.currentTimeMillis();
+        if (!rp.connected || rp.dead || now < rp.spawnProtectUntilMs) return;
+
+        rp.lastDamageTime = now;
+        float rem = amount;
+        if (rp.shield > 0f) {
+            if (rp.shield >= rem) { rp.shield -= rem; rem = 0f; }
+            else { rem -= rp.shield; rp.shield = 0f; }
+        }
+        rp.hp -= rem;
+        createExplosion(rp.x, rp.y, Color.parseColor("#38BDF8"), 5);
+        if (rp.hp <= 0f) {
+            rp.hp = 0f; rp.shield = 0f; rp.dead = true;
+            rp.deaths++;
+            rp.respawnUntilMs = now + MP_RESPAWN_DELAY_MS;
+            createExplosion(rp.x, rp.y, Color.parseColor("#EF4444"), 18);
+            floatingTexts.add(new FloatingText(rp.x, rp.y - playerRadius, rp.name + " DOWN 5s", Color.parseColor("#FB7185")));
+            checkAllSquadDownOnHost();
+        }
+    }
+
+    private void checkAllSquadDownOnHost() {
+        if (!isMultiplayer || !isMpHost || mpMatchEnded) return;
+        if (!mpLocalDead) return;
+        for (int s = 1; s <= 3; s++) {
+            if (mpPlayers[s].connected && !mpPlayers[s].dead) return;
+        }
+        broadcastAndFinishMultiplayerMatch();
+    }
+
+    private void broadcastAndFinishMultiplayerMatch() {
+        if (mpMatchEnded) return;
+        mpPlayers[0].score = score; mpPlayers[0].kills = killsThisGame; mpPlayers[0].deaths = deathsThisGame;
+        mpPlayers[0].name = myPlayerName; mpPlayers[0].connected = true;
+        StringBuilder sb = new StringBuilder("END|");
+        for (int s = 0; s < 4; s++) {
+            if (s > 0) sb.append(';');
+            RemotePlayer rp = mpPlayers[s];
+            sb.append(rp.connected ? 1 : 0).append(',').append(rp.name).append(',')
+                    .append(rp.score).append(',').append(rp.kills).append(',').append(rp.deaths);
+        }
+        if (p2pManager != null) { p2pManager.broadcast(sb.toString()); p2pManager.broadcast(sb.toString()); }
+        finishMultiplayerMatchFromArrays();
+    }
+
+    private void finishMultiplayerMatchFromArrays() {
+        if (mpMatchEnded) return;
+        mpMatchEnded = true; playing = false; gameOver = true; isShooting = false;
+        aimPointerId = -1; movePointerId = -1;
+        String[] names = new String[4]; int[] scs = new int[4]; int[] kls = new int[4]; int[] dths = new int[4]; boolean[] act = new boolean[4];
+        for (int s = 0; s < 4; s++) {
+            act[s] = mpPlayers[s].connected; names[s] = mpPlayers[s].name;
+            scs[s] = (s == myMpSlotId) ? score : mpPlayers[s].score;
+            kls[s] = (s == myMpSlotId) ? killsThisGame : mpPlayers[s].kills;
+            dths[s] = (s == myMpSlotId) ? deathsThisGame : mpPlayers[s].deaths;
+        }
+        if (mpListener != null) post(() -> mpListener.onMultiplayerMatchEnded(names, scs, kls, dths, act, myMpSlotId));
+    }
+
+    private void reportClientAoEHit(float cx, float cy, float blastRadius, float baseDmg, float falloff, int statusFlag, boolean checkAssassin) {
+        shockwaves.add(new Shockwave(cx, cy, blastRadius, Color.parseColor("#F97316")));
+        createExplosion(cx, cy, Color.parseColor("#F97316"), 18);
+        createExplosion(cx, cy, Color.parseColor("#FDE047"), 12);
+        screenShake = Math.max(screenShake, 10f * dp);
+        triggerVibration(50);
+        playSynthesizedWeaponSound(99, 0);
+
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy e = enemies.get(i);
+            float dist = (float) Math.hypot(e.x - cx, e.y - cy);
+            if (dist <= blastRadius + e.radius) {
+                if (checkAssassin && e.type == ENEMY_KNIFE_RUSHER && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
+                    e.slashPhase = 1.0f;
+                    floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE MELEE!", Color.parseColor("#FACC15")));
+                    continue;
+                }
+                int dmg = Math.round(baseDmg * (1f - (dist / (blastRadius + e.radius)) * falloff));
+                floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "-" + dmg, Color.parseColor("#FBBF24")));
+                applyOrReportPlayerHit(i, e, dmg, statusFlag);
+            }
+        }
+    }
+
     private void firePlayerWeapon() {
+        if (isMultiplayer && p2pManager != null) {
+            float gLen = playerRadius * 2.05f, gOff = playerRadius * 0.36f;
+            float c = (float) Math.cos(playerAngle), s = (float) Math.sin(playerAngle);
+            float fbx = playerX + c * gLen - s * gOff, fby = playerY + s * gLen + c * gOff;
+            if (isMpHost) p2pManager.broadcast("PS|0|" + currentWeapon + "|" + Math.round(fbx / dp) + "|" + Math.round(fby / dp) + "|" + Math.round(playerAngle * 100f));
+            else p2pManager.sendToPeer(0, "CF|" + currentWeapon + "|" + Math.round(fbx / dp) + "|" + Math.round(fby / dp) + "|" + Math.round(playerAngle * 100f));
+        }
         if (currentWeapon == WEAPON_KNIFE) { performPlayerKnifeSlash(); return; }
         if (currentWeapon == ThriveRealWeaponPack.WEAPON_KATANA) { performKatanaDashSlash(); return; }
         if (currentWeapon == ThriveLegendWeaponPack.WEAPON_URUMI) { performUrumiWhipSpin(); return; }
@@ -1649,13 +2291,17 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
     }
 
-    private void fireEnemyWeapon(Enemy e, float targetAngle) {
+    private void fireEnemyWeapon(Enemy e, float targetAngle, int targetSlotId, float tgtX, float tgtY) {
+        if (isMultiplayer && isMpHost && p2pManager != null) {
+            p2pManager.broadcast("ES|" + e.netId + "|" + e.type + "|" + Math.round(e.x / dp) + "|" + Math.round(e.y / dp) + "|"
+                    + Math.round(targetAngle * 100f) + "|" + targetSlotId + "|" + Math.round(tgtX / dp) + "|" + Math.round(tgtY / dp));
+        }
         float gunLength = e.radius * 1.9f, gunOffsetRight = e.radius * 0.36f;
         float cos = (float) Math.cos(targetAngle), sin = (float) Math.sin(targetAngle);
         float bx = e.x + cos * gunLength - sin * gunOffsetRight, by = e.y + sin * gunLength + cos * gunOffsetRight;
         e.recoilOffset = 4.5f * dp;
         float spdMult = getDifficultyBulletSpeedMult(), dmgMult = getDifficultyDamageMult();
-        String cause = ENEMY_DEATH_TITLES[Math.max(0, Math.min(9, e.type))];
+        String cause = ENEMY_DEATH_TITLES[Math.max(0, Math.min(10, e.type))];
 
         switch (e.type) {
             case ENEMY_EAGLE_SCOUT:
@@ -1701,11 +2347,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_LASER, 0);
                 break;
             case ENEMY_ELECTRIC:
-                float distP = (float) Math.hypot(playerX - bx, playerY - by);
+                float distP = (float) Math.hypot(tgtX - bx, tgtY - by);
                 if (distP <= 270f * dp) {
-                    lightningBolts.add(new LightningBolt(bx, by, playerX, playerY, dp));
-                    createExplosion(playerX, playerY, Color.parseColor("#38BDF8"), 6);
-                    damagePlayer(14f * dmgMult, cause);
+                    lightningBolts.add(new LightningBolt(bx, by, tgtX, tgtY, dp));
+                    createExplosion(tgtX, tgtY, Color.parseColor("#38BDF8"), 6);
+                    if (targetSlotId > 0) damagePeerOnHost(targetSlotId, 14f * dmgMult);
+                    else damagePlayer(14f * dmgMult, cause);
                     if (enemySoundEnabled) playSynthesizedElectricZap(1);
                 }
                 break;
@@ -1744,52 +2391,69 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                     if (e.hp <= 0) handleEnemyDefeated(i, e);
                 }
             }
-        } else if (Math.hypot(playerX - rx, playerY - ry) <= blastRadius + playerRadius) {
-            damagePlayer(25f * getDifficultyDamageMult(), deathCauseLabel != null && !deathCauseLabel.isEmpty() ? deathCauseLabel : "Killed by Explosion");
+        } else {
+            if ((!isMultiplayer || !mpLocalDead) && Math.hypot(playerX - rx, playerY - ry) <= blastRadius + playerRadius) {
+                damagePlayer(25f * getDifficultyDamageMult(), deathCauseLabel != null && !deathCauseLabel.isEmpty() ? deathCauseLabel : "Killed by Explosion");
+            }
+            if (isMultiplayer && isMpHost) {
+                for (int s = 1; s <= 3; s++) {
+                    RemotePlayer rp = mpPlayers[s];
+                    if (rp.connected && !rp.dead && Math.hypot(rp.x - rx, rp.y - ry) <= blastRadius + playerRadius) {
+                        damagePeerOnHost(s, 25f * getDifficultyDamageMult());
+                    }
+                }
+            }
         }
     }
 
     private void handleEnemyDefeated(int index, Enemy e) {
-        killsThisGame++;
+        handleEnemyDefeatedBy(index, e, 0);
+    }
+
+    private void handleEnemyDefeatedBy(int index, Enemy e, int killerOwnerId) {
         createExplosion(e.x, e.y, isSpaceMode ? Color.parseColor("#A855F7") : Color.parseColor("#DC2626"), 16);
-        triggerVibration(18); playBeep(ToneGenerator.TONE_PROP_BEEP2, 35);
-
         long now = System.currentTimeMillis();
-        killStreak = (now - lastKillTime < 3400) ? (killStreak + 1) : 1;
-        lastKillTime = now;
 
-        int basePts = 1;
-        int mult = killStreak;
-        int gained = basePts * mult;
-        score += gained;
-        if (listener != null) listener.onScoreUpdated(score);
-
-        floatingTexts.add(new FloatingText(e.x, e.y, "+" + gained, Color.parseColor("#4ADE80")));
-        if (killStreak >= 2) {
-            streakBannerText = (killStreak == 2) ? "DOUBLE KILL! (2x)"
-                    : (killStreak == 3 ? "TRIPLE KILL! (3x)"
-                    : (killStreak == 4 ? "MEGA KILL! (4x)"
-                    : (killStreak == 5 ? "RAMPAGE! (5x)"
-                    : (killStreak == 6 ? "UNSTOPPABLE! (6x)"
-                    : "GODLIKE STREAK! (" + mult + "x)"))));
-            streakBannerUntil = now + 1800;
-
-            String spokenPhrase = (killStreak == 2) ? "Double Kill"
-                    : (killStreak == 3 ? "Triple Kill"
-                    : (killStreak == 4 ? "Mega Kill"
-                    : (killStreak == 5 ? "Rampage"
-                    : (killStreak == 6 ? "Unstoppable" : "Godlike"))));
-            speakKillStreakAnnouncement(spokenPhrase, killStreak);
+        if (isMultiplayer && isMpHost && killerOwnerId >= 1 && killerOwnerId <= 3 && mpPlayers[killerOwnerId].connected) {
+            RemotePlayer rp = mpPlayers[killerOwnerId];
+            rp.kills++;
+            rp.killStreak = (now - rp.lastKillTime < 3400) ? (rp.killStreak + 1) : 1;
+            rp.lastKillTime = now;
+            rp.score += rp.killStreak;
+            floatingTexts.add(new FloatingText(e.x, e.y, rp.name + " +" + rp.killStreak, Color.parseColor("#38BDF8")));
+        } else {
+            killsThisGame++;
+            triggerVibration(18); playBeep(ToneGenerator.TONE_PROP_BEEP2, 35);
+            killStreak = (now - lastKillTime < 3400) ? (killStreak + 1) : 1;
+            lastKillTime = now;
+            score += killStreak;
+            if (listener != null) listener.onScoreUpdated(score);
+            floatingTexts.add(new FloatingText(e.x, e.y, "+" + killStreak, Color.parseColor("#4ADE80")));
+            if (killStreak >= 2) {
+                streakBannerText = (killStreak == 2) ? "DOUBLE KILL! (2x)"
+                        : (killStreak == 3 ? "TRIPLE KILL! (3x)"
+                        : (killStreak == 4 ? "MEGA KILL! (4x)"
+                        : (killStreak == 5 ? "RAMPAGE! (5x)"
+                        : (killStreak == 6 ? "UNSTOPPABLE! (6x)" : "GODLIKE STREAK! (" + killStreak + "x)"))));
+                streakBannerUntil = now + 1800;
+                String spoken = (killStreak == 2) ? "Double Kill" : (killStreak == 3 ? "Triple Kill"
+                        : (killStreak == 4 ? "Mega Kill" : (killStreak == 5 ? "Rampage" : (killStreak == 6 ? "Unstoppable" : "Godlike"))));
+                speakKillStreakAnnouncement(spoken, killStreak);
+            }
         }
 
         double roll = Math.random();
         if (roll < 0.42) {
             float[] safeDrop = pushOutOfObstacles(e.x, e.y, 20f * dp);
-            int dropKind = (Math.random() < 0.55) ? (29 + (int) (Math.random() * 10)) : (2 + (int) (Math.random() * 37));
-            pickups.add(new Pickup(safeDrop[0], safeDrop[1], dropKind));
+            pickups.add(new Pickup(safeDrop[0], safeDrop[1], (Math.random() < 0.55) ? (29 + (int) (Math.random() * 10)) : (2 + (int) (Math.random() * 37))));
         } else if (roll < 0.58) {
             float[] safeDrop = pushOutOfObstacles(e.x, e.y, 16f * dp);
             pickups.add(new Pickup(safeDrop[0], safeDrop[1], Math.random() < 0.5 ? 0 : 1));
+        }
+        if (e.type == ENEMY_DWELLER) {
+            nextDwellerSpawnTime = now + 30_000L;
+            shockwaves.add(new Shockwave(e.x, e.y, 110f * dp, Color.parseColor("#EF4444")));
+            floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "DWELLER ELIMINATED!", Color.parseColor("#FACC15")));
         }
         enemies.remove(index);
     }
@@ -1820,6 +2484,9 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private void damagePlayer(float amount, String cause) {
+        long now = System.currentTimeMillis();
+        if (isMultiplayer && (mpLocalDead || now < mpSpawnProtectUntilMs)) return;
+
         // Golden Cherry: 4 seconds of Infinite Shield blocks all damage
         if (activePowerUpType == ThrivePowerUpPack.POWERUP_CHERRY) {
             playerShield = maxShield;
@@ -1828,13 +2495,25 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
 
         if (cause != null && !cause.isEmpty()) lastDeathCause = cause;
-        lastDamageTime = System.currentTimeMillis(); screenShake = 10f * dp; triggerVibration(40);
+        lastDamageTime = now; screenShake = 10f * dp; triggerVibration(40);
         if (playerShield > 0) {
             if (playerShield >= amount) { playerShield -= amount; amount = 0; }
             else { amount -= playerShield; playerShield = 0; }
         }
         playerHP -= amount;
         if (playerHP <= 0) {
+            if (isMultiplayer) {
+                playerHP = 0f; playerShield = 0f;
+                mpLocalDead = true;
+                deathsThisGame++;
+                mpRespawnUntilMs = now + MP_RESPAWN_DELAY_MS;
+                isShooting = false; aimPointerId = -1; movePointerId = -1; moveDX = 0f; moveDY = 0f;
+                createExplosion(playerX, playerY, Color.parseColor("#EF4444"), 18);
+                triggerVibration(260);
+                floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "DOWN! 5s", Color.parseColor("#EF4444")));
+                checkAllSquadDownOnHost();
+                return;
+            }
             playerHP = 0;
             createExplosion(playerX, playerY, Color.parseColor("#EF4444"), 18);
             lastDeathSnapshot = captureDeathSnapshot();
@@ -1879,21 +2558,205 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         float fireDelayMult = getDifficultyEnemyFireDelayMult();
         float dmgMult = getDifficultyDamageMult();
         float leadStrength = (currentDifficulty == 0) ? 0.22f : (currentDifficulty == 1 ? 0.55f : 0.82f);
-        float playerMoveSpd = (float) Math.hypot(playerVelX, playerVelY);
-        float playerMoveHeading = (playerMoveSpd > 0.35f * dp) ? (float) Math.atan2(playerVelY, playerVelX) : playerAngle;
+
+        boolean[] slotAlive = new boolean[4];
+        slotAlive[0] = (activePowerUpType != ThrivePowerUpPack.POWERUP_APPLE)
+                && (!isMultiplayer || (!mpLocalDead && now >= mpSpawnProtectUntilMs));
+        for (int s = 1; s <= 3; s++) {
+            slotAlive[s] = (isMultiplayer && isMpHost && mpPlayers[s].connected
+                    && !mpPlayers[s].dead && now >= mpPlayers[s].spawnProtectUntilMs);
+        }
+        boolean anyAlive = slotAlive[0] || slotAlive[1] || slotAlive[2] || slotAlive[3];
 
         for (int i = 0; i < enemies.size(); i++) {
             Enemy e = enemies.get(i);
-            float toPX = playerX - e.x, toPY = playerY - e.y;
-            float dist = (float) Math.hypot(toPX, toPY);
-            float normX = (dist > 1f) ? (toPX / dist) : 0f, normY = (dist > 1f) ? (toPY / dist) : 0f;
             e.recoilOffset = (e.recoilOffset > 0.2f) ? (e.recoilOffset * 0.8f) : 0f;
 
             float effSpeed = (e.freezeTicks > 0) ? (e.speed * 0.25f) : e.speed;
             float effFireDelay = (e.freezeTicks > 0) ? (fireDelayMult * 2.1f) : fireDelayMult;
+            // =================================================================
+            // DWELLER 3-STAGE AI:
+            //   0 = Cute Red Hoodie slowly walking to nearest weapon pickup
+            //   1 = Growing 2x into Horned Devil Form (transformation animation)
+            //   2 = Apex-Intelligence Combat wielding ANY stolen weapon
+            // =================================================================
+            if (e.type == ENEMY_DWELLER) {
+                if (e.dwellerState == 0) {
+                    // STAGE 0: Slowly seek nearest weapon crate on the ground
+                    Pickup nearestWep = null;
+                    float bestPkDist = Float.MAX_VALUE;
+                    for (int pIdx = 0; pIdx < pickups.size(); pIdx++) {
+                        Pickup pk = pickups.get(pIdx);
+                        if (pk.kind < 2) continue;
+                        float pd = (float) Math.hypot(pk.x - e.x, pk.y - e.y);
+                        if (pd < bestPkDist) { bestPkDist = pd; nearestWep = pk; }
+                    }
+                    float slowSpd = (e.freezeTicks > 0 ? 0.55f : 1.42f) * dp;
+                    if (nearestWep != null) {
+                        float dx = nearestWep.x - e.x, dy = nearestWep.y - e.y;
+                        float d = Math.max(0.001f, (float) Math.hypot(dx, dy));
+                        e.angle = (float) Math.atan2(dy, dx);
+                        e.x += (dx / d) * slowSpd;
+                        e.y += (dy / d) * slowSpd;
+                        e.walkPhase += 0.16f;
+                        resolveEntityObstacleCollisions(false, e);
 
-            // Golden Apple: player is invisible — enemies wander blindly and cannot target or fire
-            if (activePowerUpType == ThrivePowerUpPack.POWERUP_APPLE) {
+                        // Grabbed the weapon -> trigger 2x Demonic Transformation + Voice Warning!
+                        if (d <= e.radius + 24f * dp) {
+                            e.dwellerWeapon = ThriveWeaponPack.mapPickupKindToWeapon(nearestWep.kind);
+                            pickups.remove(nearestWep);
+                            e.dwellerState = 1;
+                            e.dwellerTransform = 0f;
+                            dwellerWarningText = "WARNING! DWELLER GOT " + getWeaponShortName(e.dwellerWeapon).toUpperCase() + " — BE CAREFUL!";
+                            dwellerWarningUntil = now + 4600L;
+                            speakDwellerWarning();
+                            shockwaves.add(new Shockwave(e.x, e.y, 130f * dp, Color.parseColor("#EF4444")));
+                            createExplosion(e.x, e.y, Color.parseColor("#DC2626"), 22);
+                            screenShake = Math.max(screenShake, 12f * dp);
+                            triggerVibration(160);
+                        }
+                    } else {
+                        // Spawn a weapon crate if all were picked up, then wander slowly
+                        float wa = (float) (Math.random() * Math.PI * 2), wd = (200f + (float) Math.random() * 260f) * dp;
+                        float[] wp = pushOutOfObstacles((float) Math.cos(wa) * wd, (float) Math.sin(wa) * wd, 24f * dp);
+                        pickups.add(new Pickup(wp[0], wp[1], 2 + (int) (Math.random() * 37)));
+                    }
+                    continue;
+                } else if (e.dwellerState == 1) {
+                    // STAGE 1: Dramatic Transformation Growth (1x -> 2x size with swirling embers)
+                    e.dwellerTransform = Math.min(1.0f, e.dwellerTransform + 0.018f);
+                    float smooth = e.dwellerTransform * e.dwellerTransform * (3f - 2f * e.dwellerTransform);
+                    e.radius = e.dwellerBaseRadius * (1.0f + smooth); // Doubles smoothly to 2x!
+                    resolveEntityObstacleCollisions(false, e);
+                    if (Math.random() < 0.75) {
+                        float pa = (float) (Math.random() * Math.PI * 2);
+                        particles.add(new Particle(e.x + (float) Math.cos(pa) * e.radius * 1.15f,
+                                e.y + (float) Math.sin(pa) * e.radius * 1.15f,
+                                -(float) Math.cos(pa) * 2.4f * dp, -(float) Math.sin(pa) * 2.4f * dp,
+                                4.2f * dp, Math.random() < 0.65 ? Color.parseColor("#EF4444") : Color.parseColor("#7F1D1D"), 16));
+                    }
+                    if (e.dwellerTransform >= 1.0f) {
+                        e.dwellerState = 2;
+                        e.radius = e.dwellerBaseRadius * 2.0f;
+                        // Moderate on Easy, Hard on Medium, Very Difficult on Difficult (killable!)
+                        float bossHp = (currentDifficulty == 0) ? 260f : (currentDifficulty == 1 ? 460f : 720f);
+                        e.maxHp = bossHp;
+                        e.hp = bossHp;
+                        shockwaves.add(new Shockwave(e.x, e.y, 160f * dp, Color.parseColor("#EF4444")));
+                        createExplosion(e.x, e.y, Color.parseColor("#FF2A3C"), 26);
+                        screenShake = Math.max(screenShake, 14f * dp);
+                        playSynthesizedWeaponSound(99, 0);
+                    }
+                    continue;
+                } else {
+                    // STAGE 2: Apex-Intelligence Combat (Highest AI in the game!)
+                    if (!anyAlive) { e.walkPhase += 0.14f; continue; }
+                    int bestSlot = -1; float bestDist = Float.MAX_VALUE;
+                    for (int s = 0; s < 4; s++) {
+                        if (!slotAlive[s]) continue;
+                        float sx = (s == 0) ? playerX : mpPlayers[s].x, sy = (s == 0) ? playerY : mpPlayers[s].y;
+                        float d = (float) Math.hypot(sx - e.x, sy - e.y);
+                        if (d < bestDist) { bestDist = d; bestSlot = s; }
+                    }
+                    if (bestSlot == -1) continue;
+                    e.targetSlotId = bestSlot;
+
+                    float tgtX = (bestSlot == 0) ? playerX : mpPlayers[bestSlot].x;
+                    float tgtY = (bestSlot == 0) ? playerY : mpPlayers[bestSlot].y;
+                    float tgtVX = (bestSlot == 0) ? playerVelX : mpPlayers[bestSlot].velX;
+                    float tgtVY = (bestSlot == 0) ? playerVelY : mpPlayers[bestSlot].velY;
+
+                    float toPX = tgtX - e.x, toPY = tgtY - e.y;
+                    float dist = Math.max(1f, (float) Math.hypot(toPX, toPY));
+                    float normX = toPX / dist, normY = toPY / dist;
+
+                    if (now >= e.nextDecisionTime) {
+                        e.nextDecisionTime = now + 950L + (long) (Math.random() * 1100L);
+                        if (Math.random() < 0.55) e.strafeDir = -e.strafeDir;
+                    }
+
+                    // Elite bullet-dodging reflex (highest intelligence among all enemies)
+                    if (e.dodgeTicks <= 0 && e.freezeTicks <= 0 && now >= e.dodgeCooldownUntil) {
+                        for (int bIdx = 0; bIdx < bullets.size(); bIdx++) {
+                            Bullet b = bullets.get(bIdx);
+                            if (!b.fromPlayer || b.weaponType == ThriveLegendWeaponPack.WEAPON_MP5SD) continue;
+                            float bx = e.x - b.x, by = e.y - b.y, bDist = (float) Math.hypot(bx, by);
+                            if (bDist < 225f * dp && bDist > 1f) {
+                                float bSpd = (float) Math.hypot(b.dx, b.dy);
+                                if (bSpd > 0.5f) {
+                                    float bux = b.dx / bSpd, buy = b.dy / bSpd;
+                                    float fwd = bx * bux + by * buy, lat = -bx * buy + by * bux;
+                                    if (fwd > 0f && Math.abs(lat) < e.radius + 32f * dp) {
+                                        float sign = (lat >= 0f) ? 1f : -1f;
+                                        e.dodgeVX = (-buy * sign) * effSpeed * 1.95f;
+                                        e.dodgeVY = (bux * sign) * effSpeed * 1.95f;
+                                        e.dodgeTicks = 10;
+                                        e.dodgeCooldownUntil = now + ((currentDifficulty == 0) ? 1550L : (currentDifficulty == 1 ? 950L : 580L));
+                                        particles.add(new Particle(e.x, e.y, -e.dodgeVX * 0.35f, -e.dodgeVY * 0.35f, 4.0f * dp, Color.parseColor("#EF4444"), 10));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Weapon-optimal combat range calculation
+                    int dw = e.dwellerWeapon;
+                    boolean dwMelee = isDwellerMeleeWeapon(dw);
+                    boolean dwClose = (dw == WEAPON_SHOTGUN || dw == ThriveRealWeaponPack.WEAPON_AA12 || dw == ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL
+                            || dw == WEAPON_FLAMETHROWER || dw == ThriveWeaponPack.WEAPON_ACID_SPRAYER || dw == ThriveWeaponPack.WEAPON_CRYO_CANNON);
+                    boolean dwLong = (dw == WEAPON_SNIPER || dw == ThriveRealWeaponPack.WEAPON_BARRETT || dw == ThriveWeaponPack.WEAPON_RAILGUN
+                            || dw == WEAPON_LASER || dw == ThriveLegendWeaponPack.WEAPON_M1_GARAND || dw == ThriveLegendWeaponPack.WEAPON_STEYR_AUG);
+                    float minR = dwMelee ? (e.radius + playerRadius + 10f * dp) : (dwClose ? 155f * dp : (dwLong ? 330f * dp : 230f * dp));
+                    float maxR = dwMelee ? (minR + 36f * dp) : (dwClose ? 245f * dp : (dwLong ? 500f * dp : 365f * dp));
+
+                    float mvX, mvY;
+                    if (e.dodgeTicks > 0) {
+                        e.dodgeTicks--; mvX = e.dodgeVX; mvY = e.dodgeVY; e.walkPhase += 0.42f;
+                    } else if (dwMelee) {
+                        // Intercept player's running path to cut them off!
+                        float leadF = Math.min(28f, dist / Math.max(2f * dp, effSpeed));
+                        float gx = tgtX + tgtVX * leadF - e.x, gy = tgtY + tgtVY * leadF - e.y;
+                        float gd = Math.max(1f, (float) Math.hypot(gx, gy));
+                        float curve = (dist > 140f * dp) ? (e.strafeDir * 0.28f) : 0f;
+                        mvX = ((gx / gd) - (gy / gd) * curve) * effSpeed * 1.12f;
+                        mvY = ((gy / gd) + (gx / gd) * curve) * effSpeed * 1.12f;
+                        e.walkPhase += 0.34f;
+                    } else {
+                        float strafeX = -normY * e.strafeDir, strafeY = normX * e.strafeDir;
+                        if (dist > maxR) { mvX = (normX * 0.82f + strafeX * 0.48f) * effSpeed; mvY = (normY * 0.82f + strafeY * 0.48f) * effSpeed; }
+                        else if (dist < minR) { mvX = (-normX * 0.78f + strafeX * 0.56f) * effSpeed; mvY = (-normY * 0.78f + strafeY * 0.56f) * effSpeed; }
+                        else { mvX = strafeX * effSpeed * 0.90f; mvY = strafeY * effSpeed * 0.90f; }
+                        if (!hasClearLineOfSight(e.x, e.y, tgtX, tgtY) && dw != ThriveWeaponPack.WEAPON_RAILGUN && dw != ThriveRealWeaponPack.WEAPON_BARRETT) {
+                            mvX += strafeX * effSpeed * 0.65f; mvY += strafeY * effSpeed * 0.65f;
+                        }
+                        e.walkPhase += 0.26f;
+                    }
+
+                    e.x += mvX; e.y += mvY;
+                    resolveEntityObstacleCollisions(false, e);
+                    float cDist = (float) Math.hypot(e.x, e.y);
+                    if (cDist > worldRadius - e.radius) { e.x = (e.x / cDist) * (worldRadius - e.radius); e.y = (e.y / cDist) * (worldRadius - e.radius); }
+
+                    // High-accuracy predictive lead aiming
+                    float dwLead = (currentDifficulty == 0) ? 0.48f : (currentDifficulty == 1 ? 0.78f : 0.98f);
+                    float lt = Math.min(26f, dist / Math.max(7f * dp, 11f * dp)) * dwLead;
+                    e.angle = dwMelee ? (float) Math.atan2(toPY, toPX) : (float) Math.atan2((tgtY + tgtVY * lt) - e.y, (tgtX + tgtVX * lt) - e.x);
+                    e.slashPhase = (e.slashPhase > 0.05f) ? (e.slashPhase * 0.82f) : 0f;
+
+                    boolean canStrike = dwMelee ? (dist <= 145f * dp + playerRadius)
+                            : (dist <= maxR + 165f * dp && (dw == ThriveWeaponPack.WEAPON_RAILGUN || dw == ThriveRealWeaponPack.WEAPON_BARRETT || hasClearLineOfSight(e.x, e.y, tgtX, tgtY)));
+                    if (canStrike && now - e.lastShot >= getDwellerWeaponCooldownMs(dw)) {
+                        e.lastShot = now;
+                        fireDwellerWeapon(e, e.angle, bestSlot, tgtX, tgtY);
+                        if (gameOver || mpMatchEnded) return true;
+                    }
+                    continue;
+                }
+            }
+
+            // If no player is targetable (e.g. Golden Apple invisibility or all players protected/down), wander blindly
+            if (!anyAlive) {
                 if (now >= e.nextDecisionTime) {
                     e.nextDecisionTime = now + 900L + (long) (Math.random() * 1100L);
                     e.preferredAngleOffset = (float) (Math.random() * Math.PI * 2);
@@ -1911,6 +2774,37 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 }
                 continue;
             }
+
+            // Pick nearest targetable player across Slots 0..3 with 15% hysteresis to prevent jitter
+            int curSlot = (e.targetSlotId >= 0 && e.targetSlotId <= 3 && slotAlive[e.targetSlotId]) ? e.targetSlotId : -1;
+            float bestDist = (curSlot == -1) ? Float.MAX_VALUE
+                    : (float) Math.hypot((curSlot == 0 ? playerX : mpPlayers[curSlot].x) - e.x,
+                    (curSlot == 0 ? playerY : mpPlayers[curSlot].y) - e.y);
+            int bestSlot = curSlot;
+            for (int s = 0; s < 4; s++) {
+                if (!slotAlive[s]) continue;
+                float sx = (s == 0) ? playerX : mpPlayers[s].x;
+                float sy = (s == 0) ? playerY : mpPlayers[s].y;
+                float d = (float) Math.hypot(sx - e.x, sy - e.y);
+                if (bestSlot == -1 || d < bestDist * 0.85f) {
+                    bestSlot = s;
+                    bestDist = d;
+                }
+            }
+            e.targetSlotId = bestSlot;
+
+            float tgtX = (bestSlot == 0) ? playerX : mpPlayers[bestSlot].x;
+            float tgtY = (bestSlot == 0) ? playerY : mpPlayers[bestSlot].y;
+            float tgtVX = (bestSlot == 0) ? playerVelX : mpPlayers[bestSlot].velX;
+            float tgtVY = (bestSlot == 0) ? playerVelY : mpPlayers[bestSlot].velY;
+            float tgtAngle = (bestSlot == 0) ? playerAngle : mpPlayers[bestSlot].angle;
+
+            float tgtMoveSpd = (float) Math.hypot(tgtVX, tgtVY);
+            float tgtMoveHeading = (tgtMoveSpd > 0.35f * dp) ? (float) Math.atan2(tgtVY, tgtVX) : tgtAngle;
+
+            float toPX = tgtX - e.x, toPY = tgtY - e.y;
+            float dist = (float) Math.hypot(toPX, toPY);
+            float normX = (dist > 1f) ? (toPX / dist) : 0f, normY = (dist > 1f) ? (toPY / dist) : 0f;
 
             // 1. Independent periodic tactical decision (every 1.4s - 3.2s per enemy)
             if (now >= e.nextDecisionTime) {
@@ -1950,7 +2844,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 }
             }
 
-            // 3. Compute Independent Tactical Movement Vector (breaks Tom & Jerry kiting!)
+            // 3. Compute Independent Tactical Movement Vector toward chosen target
             float moveX = 0f, moveY = 0f;
             float baseMinR = (e.type == ENEMY_SHOTGUNNER || e.type == ENEMY_PYRO) ? 140f * dp
                     : (e.type == ENEMY_SNIPER ? 350f * dp : 220f * dp);
@@ -1965,40 +2859,37 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 moveY = e.dodgeVY;
                 e.walkPhase += 0.45f;
             } else {
-                float goalX = playerX, goalY = playerY;
+                float goalX = tgtX, goalY = tgtY;
                 boolean useCustomGoal = false;
 
                 if (e.aiRole == Enemy.AI_INTERCEPT && dist > 115f * dp) {
-                    // Cut off where the player WILL be instead of chasing behind them!
                     float leadFrames = Math.min(36f, dist / Math.max(2f * dp, effSpeed * 1.15f));
                     float sideSpread = e.strafeDir * 42f * dp;
-                    goalX = playerX + playerVelX * leadFrames - (float) Math.sin(playerMoveHeading) * sideSpread;
-                    goalY = playerY + playerVelY * leadFrames + (float) Math.cos(playerMoveHeading) * sideSpread;
+                    goalX = tgtX + tgtVX * leadFrames - (float) Math.sin(tgtMoveHeading) * sideSpread;
+                    goalY = tgtY + tgtVY * leadFrames + (float) Math.cos(tgtMoveHeading) * sideSpread;
                     useCustomGoal = true;
                 } else if (e.aiRole == Enemy.AI_FLANK) {
-                    // Circle around to flank from side/front rather than stacking behind
                     float flankRadius = (e.type == ENEMY_KNIFE_RUSHER)
                             ? (dist > 165f * dp ? 135f * dp : 0f)
                             : ((minRange + maxRange) * 0.5f);
                     if (flankRadius > 0f) {
-                        float targetAngle = playerMoveHeading + e.preferredAngleOffset;
-                        goalX = playerX + (float) Math.cos(targetAngle) * flankRadius;
-                        goalY = playerY + (float) Math.sin(targetAngle) * flankRadius;
+                        float targetAngle = tgtMoveHeading + e.preferredAngleOffset;
+                        goalX = tgtX + (float) Math.cos(targetAngle) * flankRadius;
+                        goalY = tgtY + (float) Math.sin(targetAngle) * flankRadius;
                         useCustomGoal = true;
                     }
                 } else if (e.aiRole == Enemy.AI_COVER && e.type != ENEMY_KNIFE_RUSHER && dist > 135f * dp) {
-                    // Find nearest obstacle within tactical cover distance and peek from its flank
                     Obstacle bestCover = null;
                     float bestScore = Float.MAX_VALUE;
                     for (Obstacle ob : obstacles) {
-                        float obToP = (float) Math.hypot(ob.x - playerX, ob.y - playerY);
+                        float obToP = (float) Math.hypot(ob.x - tgtX, ob.y - tgtY);
                         if (obToP > 110f * dp && obToP < maxRange + 85f * dp) {
                             float obToE = (float) Math.hypot(ob.x - e.x, ob.y - e.y);
                             if (obToE < bestScore) { bestScore = obToE; bestCover = ob; }
                         }
                     }
                     if (bestCover != null) {
-                        float angFromP = (float) Math.atan2(bestCover.y - playerY, bestCover.x - playerX);
+                        float angFromP = (float) Math.atan2(bestCover.y - tgtY, bestCover.x - tgtX);
                         boolean peeking = ((now / 1600L + i) % 2L == 0L);
                         float offsetAng = peeking ? (angFromP + e.strafeDir * 0.92f) : angFromP;
                         float coverDist = bestCover.radius + e.radius + 14f * dp;
@@ -2007,11 +2898,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                         useCustomGoal = true;
                     }
                 } else if (e.aiRole == Enemy.AI_VANTAGE && e.type != ENEMY_KNIFE_RUSHER) {
-                    // Hold an independent outer crossfire angle around the player
                     e.preferredAngleOffset += e.strafeDir * 0.008f;
                     float vantageR = (minRange + maxRange) * 0.52f;
-                    goalX = playerX + (float) Math.cos(e.preferredAngleOffset) * vantageR;
-                    goalY = playerY + (float) Math.sin(e.preferredAngleOffset) * vantageR;
+                    goalX = tgtX + (float) Math.cos(e.preferredAngleOffset) * vantageR;
+                    goalY = tgtY + (float) Math.sin(e.preferredAngleOffset) * vantageR;
                     useCustomGoal = true;
                 }
 
@@ -2022,13 +2912,11 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                         moveY = (gy / gDist) * effSpeed * e.burstSprintMult;
                         e.walkPhase += (e.type == ENEMY_KNIFE_RUSHER ? 0.38f : 0.25f);
                     } else {
-                        // Subtle micro-strafe once in position
                         moveX = (-normY * e.strafeDir) * effSpeed * 0.45f;
                         moveY = (normX * e.strafeDir) * effSpeed * 0.45f;
                         e.walkPhase += 0.16f;
                     }
                 } else if (e.type == ENEMY_KNIFE_RUSHER) {
-                    // Curved closing strike
                     float curve = (dist > 110f * dp) ? (e.strafeDir * 0.32f) : 0f;
                     moveX = (normX - normY * curve) * effSpeed * e.burstSprintMult;
                     moveY = (normY + normX * curve) * effSpeed * e.burstSprintMult;
@@ -2040,14 +2928,13 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                     else { moveX = strafeX * effSpeed * 0.80f; moveY = strafeY * effSpeed * 0.80f; e.walkPhase += 0.20f; }
                 }
 
-                // If obstacle blocks ranged LOS, strafe laterally to clear a firing lane
-                if (e.type != ENEMY_KNIFE_RUSHER && dist < maxRange + 80f * dp && !hasClearLineOfSight(e.x, e.y, playerX, playerY)) {
+                if (e.type != ENEMY_KNIFE_RUSHER && dist < maxRange + 80f * dp && !hasClearLineOfSight(e.x, e.y, tgtX, tgtY)) {
                     moveX += (-normY * e.strafeDir) * effSpeed * 0.65f;
                     moveY += (normX * e.strafeDir) * effSpeed * 0.65f;
                 }
             }
 
-            // 4. Strong Anti-Clumping Personal-Space Repulsion (prevents enemies grouping up!)
+            // 4. Strong Anti-Clumping Personal-Space Repulsion
             float repelX = 0f, repelY = 0f;
             for (int j = 0; j < enemies.size(); j++) {
                 if (i == j) continue;
@@ -2077,31 +2964,39 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 e.y = (e.y / eCenterDist) * (worldRadius - e.radius);
             }
 
-            // 5. Predictive Lead Aiming & Smart Combat Execution
+            // 5. Predictive Lead Aiming & Combat Execution on Chosen Squad Target (Slot 0..3)
             float leadTime = Math.min(26f, dist / Math.max(6f * dp, 10f * dp)) * leadStrength;
-            float aimX = playerX + playerVelX * leadTime;
-            float aimY = playerY + playerVelY * leadTime;
+            float aimX = tgtX + tgtVX * leadTime;
+            float aimY = tgtY + tgtVY * leadTime;
             e.angle = (e.type == ENEMY_KNIFE_RUSHER) ? (float) Math.atan2(toPY, toPX) : (float) Math.atan2(aimY - e.y, aimX - e.x);
 
             if (e.type == ENEMY_KNIFE_RUSHER) {
                 if (dist < playerRadius + e.radius + 14f * dp) {
                     e.slashPhase = 1.0f;
                     if (now - e.lastShot > (long) (440 * effFireDelay)) {
-                        e.lastShot = now; createExplosion(playerX, playerY, Color.parseColor("#EF4444"), 6);
-                        damagePlayer(11f * dmgMult, "Killed by Assassin");
-                        if (gameOver) return true;
+                        e.lastShot = now;
+                        createExplosion(tgtX, tgtY, Color.parseColor("#EF4444"), 6);
+                        if (bestSlot > 0) damagePeerOnHost(bestSlot, 11f * dmgMult);
+                        else damagePlayer(11f * dmgMult, "Killed by Assassin");
+                        if (gameOver || mpMatchEnded) return true;
                     }
                 }
                 e.slashPhase = (e.slashPhase > 0.05f) ? (e.slashPhase * 0.84f) : 0f;
-            } else if (dist < maxRange + 110f * dp && hasClearLineOfSight(e.x, e.y, playerX, playerY)) {
+            } else if (dist < maxRange + 110f * dp && hasClearLineOfSight(e.x, e.y, tgtX, tgtY)) {
                 if (e.type == ENEMY_MACHINE_GUNNER) {
-                    if (e.burstCount < 4 && now - e.lastShot > 150) { e.lastShot = now; e.burstCount++; fireEnemyWeapon(e, e.angle); }
-                    else if (e.burstCount >= 4 && now - e.lastShot > (long) (1750 * effFireDelay)) e.burstCount = 0;
+                    if (e.burstCount < 4 && now - e.lastShot > 150) {
+                        e.lastShot = now; e.burstCount++;
+                        fireEnemyWeapon(e, e.angle, bestSlot, tgtX, tgtY);
+                        if (gameOver || mpMatchEnded) return true;
+                    } else if (e.burstCount >= 4 && now - e.lastShot > (long) (1750 * effFireDelay)) {
+                        e.burstCount = 0;
+                    }
                 } else {
                     long baseDelay = (e.type == ENEMY_PYRO) ? 220L : (e.type == ENEMY_EAGLE_SCOUT ? 1450L : (e.type == ENEMY_LASER || e.type == ENEMY_ELECTRIC ? 1650L : (e.type == ENEMY_SHOTGUNNER ? 1950L : (e.type == ENEMY_BOMBER ? 2350L : 2700L))));
                     if (now - e.lastShot > (long) (baseDelay * effFireDelay)) {
-                        e.lastShot = now; fireEnemyWeapon(e, e.angle);
-                        if (gameOver) return true;
+                        e.lastShot = now;
+                        fireEnemyWeapon(e, e.angle, bestSlot, tgtX, tgtY);
+                        if (gameOver || mpMatchEnded) return true;
                     }
                 }
             }
@@ -2294,14 +3189,466 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
     }
 
+    private void updateMultiplayerTick(long now) {
+        if (!isMultiplayer || mpMatchEnded) return;
+
+        // 1. Drain discrete P2P events (prefix: "<senderPeerId>~<payload>")
+        String rawEv;
+        while ((rawEv = mpEventQueue.poll()) != null) {
+            int tilde = rawEv.indexOf('~');
+            if (tilde <= 0) continue;
+            int senderId = Integer.parseInt(rawEv.substring(0, tilde));
+            String[] p = rawEv.substring(tilde + 1).split("\\|");
+
+            if (p.length >= 2 && "END".equals(p[0]) && !isMpHost) {
+                String[] items = p[1].split(";");
+                for (int s = 0; s < 4 && s < items.length; s++) {
+                    String[] f = items[s].split(",");
+                    if (f.length >= 4) {
+                        mpPlayers[s].connected = "1".equals(f[0]);
+                        mpPlayers[s].name = f[1];
+                        mpPlayers[s].score = Integer.parseInt(f[2]);
+                        mpPlayers[s].kills = Integer.parseInt(f[3]);
+                        mpPlayers[s].deaths = (f.length >= 5) ? Integer.parseInt(f[4]) : 0;
+                    }
+                }
+                score = mpPlayers[myMpSlotId].score;
+                killsThisGame = mpPlayers[myMpSlotId].kills;
+                deathsThisGame = mpPlayers[myMpSlotId].deaths;
+                finishMultiplayerMatchFromArrays();
+                return;
+            } else if (p.length >= 9 && "ES".equals(p[0]) && !isMpHost) {
+                try {
+                    spawnVisualEnemyShotOnClient(Integer.parseInt(p[1]), Integer.parseInt(p[2]),
+                            Float.parseFloat(p[3]) * dp, Float.parseFloat(p[4]) * dp,
+                            Integer.parseInt(p[5]) / 100f, Integer.parseInt(p[6]),
+                            Float.parseFloat(p[7]) * dp, Float.parseFloat(p[8]) * dp);
+                } catch (Exception ignored) {}
+            } else if (p.length >= 6 && "PS".equals(p[0]) && !isMpHost) {
+                try {
+                    int shooter = Integer.parseInt(p[1]);
+                    if (shooter != myMpSlotId) {
+                        spawnVisualPeerShot(shooter, Integer.parseInt(p[2]), Float.parseFloat(p[3]) * dp, Float.parseFloat(p[4]) * dp, Integer.parseInt(p[5]) / 100f);
+                    }
+                } catch (Exception ignored) {}
+            } else if (p.length >= 4 && "CH".equals(p[0]) && isMpHost) {
+                try { applyClientHitOnHost(senderId, Integer.parseInt(p[1]), Float.parseFloat(p[2]), Integer.parseInt(p[3])); } catch (Exception ignored) {}
+            } else if (p.length >= 2 && "HEAL".equals(p[0]) && isMpHost && senderId >= 1 && senderId <= 3) {
+                RemotePlayer rp = mpPlayers[senderId];
+                if (rp.connected && !rp.dead) {
+                    if ("0".equals(p[1])) rp.hp = Math.min(maxHP, rp.hp + maxHP * 0.50f);
+                    else if ("1".equals(p[1])) rp.shield = maxShield;
+                }
+            } else if (p.length >= 5 && "CF".equals(p[0]) && isMpHost) {
+                try {
+                    int wep = Integer.parseInt(p[1]);
+                    float bx = Float.parseFloat(p[2]) * dp, by = Float.parseFloat(p[3]) * dp, ang = Integer.parseInt(p[4]) / 100f;
+                    spawnVisualPeerShot(senderId, wep, bx, by, ang);
+                    if (p2pManager != null) {
+                        String relay = "PS|" + senderId + "|" + wep + "|" + p[2] + "|" + p[3] + "|" + p[4];
+                        for (int s = 1; s <= 3; s++) if (s != senderId && mpPlayers[s].connected) p2pManager.sendToPeer(s, relay);
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+
+        if (isMpHost) {
+            // Host local 5s respawn check
+            if (mpLocalDead && now >= mpRespawnUntilMs) {
+                mpLocalDead = false; mpRespawnUntilMs = 0L; mpSpawnProtectUntilMs = now + 1500L;
+                float a = (float) (Math.random() * Math.PI * 2);
+                float[] sp = pushOutOfObstacles((float) Math.cos(a) * 260f * dp, (float) Math.sin(a) * 260f * dp, playerRadius);
+                playerX = sp[0]; playerY = sp[1]; prevPlayerX = sp[0]; prevPlayerY = sp[1]; playerVX = 0f; playerVY = 0f;
+                playerHP = maxHP; playerShield = maxShield;
+                shockwaves.add(new Shockwave(playerX, playerY, 68f * dp, Color.parseColor("#4ADE80")));
+                floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "RESPAWNED!", Color.parseColor("#4ADE80")));
+            }
+
+            // Update all connected Friends (1..3)
+            for (int s = 1; s <= 3; s++) {
+                RemotePlayer rp = mpPlayers[s];
+                if (!rp.connected) continue;
+                String cMsg = mpLatestClientInputs[s].getAndSet(null);
+                if (cMsg != null) {
+                    String[] cp = cMsg.split("\\|");
+                    if (cp.length >= 9) {
+                        try {
+                            rp.targetX = Float.parseFloat(cp[1]) * dp; rp.targetY = Float.parseFloat(cp[2]) * dp;
+                            rp.angle = Integer.parseInt(cp[3]) / 100f; rp.weapon = Integer.parseInt(cp[4]);
+                            rp.female = "1".equals(cp[6]);
+                            rp.walkPhase = Integer.parseInt(cp[7]) / 100f; rp.slashPhase = Integer.parseInt(cp[8]) / 100f;
+                        } catch (Exception ignored) {}
+                    }
+                }
+                rp.x += (rp.targetX - rp.x) * 0.45f; rp.y += (rp.targetY - rp.y) * 0.45f;
+                rp.velX = rp.x - rp.prevX; rp.velY = rp.y - rp.prevY; rp.prevX = rp.x; rp.prevY = rp.y;
+                rp.recoilOffset = (rp.recoilOffset > 0.2f) ? (rp.recoilOffset * 0.78f) : 0f;
+
+                if (rp.dead && now >= rp.respawnUntilMs) {
+                    rp.dead = false; rp.respawnUntilMs = 0L; rp.spawnProtectUntilMs = now + 1500L;
+                    rp.hp = maxHP; rp.shield = maxShield;
+                    shockwaves.add(new Shockwave(rp.x, rp.y, 68f * dp, Color.parseColor("#38BDF8")));
+                    floatingTexts.add(new FloatingText(rp.x, rp.y - playerRadius, rp.name + " BACK!", Color.parseColor("#38BDF8")));
+                }
+                if (!rp.dead) {
+                    for (int bIdx = bullets.size() - 1; bIdx >= 0; bIdx--) {
+                        Bullet b = bullets.get(bIdx);
+                        if (!b.fromPlayer && Math.hypot(b.x - rp.x, b.y - rp.y) < playerRadius + b.radius) {
+                            if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, false, b.sourceCause);
+                            else damagePeerOnHost(s, b.damage);
+                            bullets.remove(bIdx);
+                            if (mpMatchEnded || gameOver) return;
+                        }
+                    }
+                    if (now - rp.lastDamageTime > 4000L && rp.shield < maxShield) {
+                        rp.shield = Math.min(maxShield, rp.shield + 0.25f);
+                    }
+                }
+                if (rp.female) rp.hairChain.update(rp.x, rp.y, rp.angle, playerRadius, starPhase, isSpaceMode);
+            }
+
+            long remMs = Math.max(0L, mpMatchEndAtMs - now);
+            if (remMs <= 0L) { broadcastAndFinishMultiplayerMatch(); return; }
+
+            // Broadcast 30 Hz multi-player + enemy snapshot
+            if (p2pManager != null && now - mpLastNetSendMs >= 33L) {
+                mpLastNetSendMs = now;
+                mpPlayers[0].connected = true; mpPlayers[0].x = playerX; mpPlayers[0].y = playerY;
+                mpPlayers[0].angle = playerAngle; mpPlayers[0].weapon = currentWeapon;
+                mpPlayers[0].hp = playerHP; mpPlayers[0].shield = playerShield;
+                mpPlayers[0].female = isPlayerFemale; mpPlayers[0].walkPhase = playerWalkPhase; mpPlayers[0].slashPhase = playerSlashPhase;
+                mpPlayers[0].score = score; mpPlayers[0].kills = killsThisGame; mpPlayers[0].dead = mpLocalDead;
+                mpPlayers[0].respawnUntilMs = mpRespawnUntilMs;
+
+                StringBuilder sb = new StringBuilder(920);
+                sb.append("S|").append(remMs).append('|');
+                int pSent = 0;
+                for (int s = 0; s < 4; s++) {
+                    RemotePlayer rp = mpPlayers[s];
+                    if (!rp.connected) continue;
+                    if (pSent++ > 0) sb.append(';');
+                    long respRem = rp.dead ? Math.max(1L, rp.respawnUntilMs - now) : 0L;
+                    sb.append(s).append(',').append(Math.round(rp.x / dp)).append(',').append(Math.round(rp.y / dp)).append(',')
+                            .append(Math.round(rp.angle * 100f)).append(',').append(rp.weapon).append(',')
+                            .append(Math.round(rp.hp)).append(',').append(Math.round(rp.shield)).append(',')
+                            .append(rp.female ? 1 : 0).append(',').append(Math.round(rp.walkPhase * 100f)).append(',')
+                            .append(Math.round(rp.slashPhase * 100f)).append(',').append(rp.score).append(',')
+                            .append(rp.kills).append(',').append(respRem);
+                }
+                sb.append('#');
+                int eCount = Math.min(24, enemies.size());
+                sb.append(eCount);
+                for (int i = 0; i < eCount; i++) {
+                    Enemy e = enemies.get(i);
+                    sb.append(';').append(e.netId).append(',').append(Math.round(e.x / dp)).append(',').append(Math.round(e.y / dp))
+                            .append(',').append(Math.round(e.angle * 100f)).append(',').append(e.type).append(',')
+                            .append(Math.round(e.hp)).append(',').append(Math.round(e.maxHp));
+                }
+                p2pManager.broadcast(sb.toString());
+            }
+        } else {
+            // CLIENT: Send local pose at 30 Hz
+            if (p2pManager != null && now - mpLastNetSendMs >= 33L) {
+                mpLastNetSendMs = now;
+                p2pManager.sendToPeer(0, "C|" + Math.round(playerX / dp) + "|" + Math.round(playerY / dp) + "|"
+                        + Math.round(playerAngle * 100f) + "|" + currentWeapon + "|" + (isShooting ? 1 : 0) + "|"
+                        + (isPlayerFemale ? 1 : 0) + "|" + Math.round(playerWalkPhase * 100f) + "|" + Math.round(playerSlashPhase * 100f));
+            }
+
+            String sMsg = mpLatestStatePacket.getAndSet(null);
+            if (sMsg != null) applyHostSnapshotOnClient(sMsg, now);
+
+            for (int s = 0; s < 4; s++) {
+                if (s == myMpSlotId || !mpPlayers[s].connected) continue;
+                RemotePlayer rp = mpPlayers[s];
+                rp.x += (rp.targetX - rp.x) * 0.34f; rp.y += (rp.targetY - rp.y) * 0.34f;
+                rp.recoilOffset = (rp.recoilOffset > 0.2f) ? (rp.recoilOffset * 0.78f) : 0f;
+                if (rp.female) rp.hairChain.update(rp.x, rp.y, rp.angle, playerRadius, starPhase, isSpaceMode);
+            }
+
+            // Smooth 60 FPS Enemy interpolation + velocity prediction
+            for (int i = 0; i < enemies.size(); i++) {
+                Enemy e = enemies.get(i);
+                float sinceSec = Math.min(0.14f, Math.max(0f, (now - e.lastNetUpdateMs) / 1000f));
+                float predX = e.netTargetX + e.netVX * sinceSec, predY = e.netTargetY + e.netVY * sinceSec;
+                float dx = predX - e.x, dy = predY - e.y, dist = (float) Math.hypot(dx, dy);
+                if (dist > 140f * dp) { e.x = predX; e.y = predY; }
+                else {
+                    float sx = dx * 0.28f, sy = dy * 0.28f; e.x += sx; e.y += sy;
+                    float moved = (float) Math.hypot(sx, sy);
+                    if (moved > 0.25f * dp) e.walkPhase += Math.min(0.45f, moved * (0.14f / dp));
+                }
+                float aDiff = (float) Math.atan2(Math.sin(e.netTargetAngle - e.angle), Math.cos(e.netTargetAngle - e.angle));
+                e.angle += aDiff * 0.30f;
+                e.recoilOffset = (e.recoilOffset > 0.2f) ? (e.recoilOffset * 0.80f) : 0f;
+                e.slashPhase = (e.slashPhase > 0.05f) ? (e.slashPhase * 0.84f) : 0f;
+            }
+        }
+        notifyMultiplayerHudIfChanged(now);
+    }
+
+    private void spawnVisualPeerShot(int slotId, int wep, float bx, float by, float ang) {
+        if (slotId < 0 || slotId > 3 || !mpPlayers[slotId].connected || mpPlayers[slotId].dead) return;
+        RemotePlayer rp = mpPlayers[slotId];
+        rp.recoilOffset = 4.5f * dp;
+        float cos = (float) Math.cos(ang), sin = (float) Math.sin(ang);
+        if (wep == WEAPON_KNIFE || wep == ThriveRealWeaponPack.WEAPON_KATANA || ThriveLegendWeaponPack.isLegendMeleeWeapon(wep)) {
+            rp.slashPhase = 1.0f; return;
+        }
+        spawnMuzzleFlash(bx, by, ang, Color.parseColor("#38BDF8"), 5);
+        if (wep == WEAPON_LASER || wep == ThriveWeaponPack.WEAPON_RAILGUN) {
+            laserBeams.add(new LaserBeam(bx, by, bx + cos * 560f * dp, by + sin * 560f * dp,
+                    wep == WEAPON_LASER ? Color.parseColor("#00F5D4") : Color.parseColor("#38BDF8")));
+        } else if (wep == WEAPON_ELECTRIC) {
+            lightningBolts.add(new LightningBolt(bx, by, bx + cos * 220f * dp, by + sin * 220f * dp, dp));
+        } else {
+            float spd = 19.5f * dp;
+            Bullet fb = new Bullet(bx, by, cos * spd, sin * spd, 4.8f * dp, 0f, true, wep, 55, "");
+            fb.ownerId = slotId;
+            bullets.add(fb);
+        }
+    }
+
+    private void spawnVisualEnemyShotOnClient(int enemyNetId, int eType, float ex, float ey,
+                                              float targetAngle, int targetSlotId, float tgtX, float tgtY) {
+        float er = 24f * dp;
+        for (int i = 0; i < enemies.size(); i++) {
+            Enemy e = enemies.get(i);
+            if (e.netId == enemyNetId) {
+                er = e.radius; ex = e.x; ey = e.y; e.angle = targetAngle; e.recoilOffset = 4.5f * dp;
+                if (eType == ENEMY_KNIFE_RUSHER) e.slashPhase = 1.0f;
+                break;
+            }
+        }
+        float gunLength = er * 1.9f, gunOffsetRight = er * 0.36f;
+        float cos = (float) Math.cos(targetAngle), sin = (float) Math.sin(targetAngle);
+        float bx = ex + cos * gunLength - sin * gunOffsetRight, by = ey + sin * gunLength + cos * gunOffsetRight;
+        float spdMult = getDifficultyBulletSpeedMult();
+        switch (eType) {
+            case ENEMY_EAGLE_SCOUT:
+                bullets.add(new Bullet(bx, by, cos * 8.2f * dp * spdMult, sin * 8.2f * dp * spdMult, 5.2f * dp, 0f, false, WEAPON_EAGLE, 85, ""));
+                spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#FDE047"), 3);
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_EAGLE, 0); break;
+            case ENEMY_SHOTGUNNER:
+                for (int i = 0; i < 5; i++) {
+                    float a = targetAngle - 0.22f + (0.44f * i / 4f), bSpd = 7.6f * dp * spdMult;
+                    bullets.add(new Bullet(bx, by, (float) Math.cos(a) * bSpd, (float) Math.sin(a) * bSpd, 4.5f * dp, 0f, false, WEAPON_SHOTGUN, 42, ""));
+                }
+                spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#FB923C"), 6);
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_SHOTGUN, 0); break;
+            case ENEMY_MACHINE_GUNNER:
+                bullets.add(new Bullet(bx, by, cos * 9.2f * dp * spdMult, sin * 9.2f * dp * spdMult, 4.5f * dp, 0f, false, WEAPON_MACHINE_GUN, 75, ""));
+                spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#38BDF8"), 2);
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_MACHINE_GUN, 0); break;
+            case ENEMY_ROCKET_HEAVY:
+                bullets.add(new Bullet(bx, by, cos * 6.8f * dp * spdMult, sin * 6.8f * dp * spdMult, 7.8f * dp, 0f, false, WEAPON_ROCKET, 105, ""));
+                spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#EF4444"), 7);
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_ROCKET, 0); break;
+            case ENEMY_PYRO:
+                for (int i = 0; i < 2; i++) {
+                    float fa = targetAngle + (float) ((Math.random() - 0.5) * 0.30f), fSpd = 6.2f * dp * spdMult;
+                    bullets.add(new Bullet(bx, by, (float) Math.cos(fa) * fSpd, (float) Math.sin(fa) * fSpd, 6.5f * dp, 0f, false, WEAPON_FLAMETHROWER, 28, ""));
+                }
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_FLAMETHROWER, 0); break;
+            case ENEMY_SNIPER:
+                bullets.add(new Bullet(bx, by, cos * 15.5f * dp * spdMult, sin * 15.5f * dp * spdMult, 5.8f * dp, 0f, false, WEAPON_SNIPER, 95, ""));
+                laserBeams.add(new LaserBeam(bx, by, bx + cos * 520f * dp, by + sin * 520f * dp, Color.parseColor("#66EF4444")));
+                spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#EF4444"), 6);
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_SNIPER, 0); break;
+            case ENEMY_LASER:
+                bullets.add(new Bullet(bx, by, cos * 12.5f * dp * spdMult, sin * 12.5f * dp * spdMult, 5.0f * dp, 0f, false, WEAPON_LASER, 80, ""));
+                spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#00F5D4"), 5);
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_LASER, 0); break;
+            case ENEMY_ELECTRIC:
+                float zx = (targetSlotId == myMpSlotId) ? playerX : (targetSlotId >= 0 && targetSlotId <= 3 ? mpPlayers[targetSlotId].x : tgtX);
+                float zy = (targetSlotId == myMpSlotId) ? playerY : (targetSlotId >= 0 && targetSlotId <= 3 ? mpPlayers[targetSlotId].y : tgtY);
+                lightningBolts.add(new LightningBolt(bx, by, zx, zy, dp));
+                createExplosion(zx, zy, Color.parseColor("#38BDF8"), 6);
+                if (targetSlotId == myMpSlotId) { screenShake = Math.max(screenShake, 7f * dp); triggerVibration(30); }
+                if (enemySoundEnabled) playSynthesizedElectricZap(1); break;
+            case ENEMY_BOMBER:
+                bullets.add(new Bullet(bx, by, cos * 5.6f * dp * spdMult, sin * 5.6f * dp * spdMult, 10.5f * dp, 0f, false, WEAPON_BOMB, 92, ""));
+                spawnMuzzleFlash(bx, by, targetAngle, Color.parseColor("#FDE047"), 8);
+                if (enemySoundEnabled) playSynthesizedWeaponSound(WEAPON_ROCKET, 0); break;
+        }
+    }
+
+    private void applyHostSnapshotOnClient(String sMsg, long now) {
+        try {
+            int hashIdx = sMsg.indexOf('#');
+            if (hashIdx < 0) return;
+            String playerPart = sMsg.substring(0, hashIdx);
+            String enemyPart = sMsg.substring(hashIdx + 1);
+
+            String[] header = playerPart.split("\\|");
+            if (header.length < 3) return;
+            mpMatchEndAtMs = now + Long.parseLong(header[1]);
+
+            boolean[] seenPeer = new boolean[4];
+            for (String pEntry : header[2].split(";")) {
+                String[] f = pEntry.split(",");
+                if (f.length < 13) continue;
+                int sid = Integer.parseInt(f[0]);
+                if (sid < 0 || sid > 3) continue;
+                seenPeer[sid] = true;
+                RemotePlayer rp = mpPlayers[sid];
+                rp.connected = true;
+                rp.score = Integer.parseInt(f[10]);
+                rp.kills = Integer.parseInt(f[11]);
+                long respRem = Long.parseLong(f[12]);
+
+                if (sid == myMpSlotId) {
+                    if (rp.score != score) {
+                        if (rp.score > score) {
+                            triggerVibration(18); playBeep(ToneGenerator.TONE_PROP_BEEP2, 35);
+                            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius - 12f * dp, "+" + (rp.score - score), Color.parseColor("#4ADE80")));
+                        }
+                        score = rp.score;
+                        if (listener != null) listener.onScoreUpdated(score);
+                    }
+                    if (rp.kills > killsThisGame && currentWeapon == ThriveLegendWeaponPack.WEAPON_SCYTHE) {
+                        int gainedKills = rp.kills - killsThisGame;
+                        for (int gk = 0; gk < gainedKills; gk++) registerScytheKill();
+                    }
+                    killsThisGame = rp.kills;
+                    float newHp = Float.parseFloat(f[5]);
+                    if (newHp < playerHP - 1f && !mpLocalDead) { screenShake = Math.max(screenShake, 7f * dp); triggerVibration(30); }
+                    playerHP = newHp; playerShield = Float.parseFloat(f[6]);
+
+                    if (respRem > 0L) {
+                        if (!mpLocalDead) {
+                            createExplosion(playerX, playerY, Color.parseColor("#EF4444"), 18); triggerVibration(260);
+                            isShooting = false; aimPointerId = -1; movePointerId = -1; moveDX = 0f; moveDY = 0f;
+                            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "DOWN! 5s", Color.parseColor("#EF4444")));
+                        }
+                        mpLocalDead = true; mpRespawnUntilMs = now + respRem; playerHP = 0f; playerShield = 0f;
+                    } else if (mpLocalDead) {
+                        mpLocalDead = false; mpRespawnUntilMs = 0L; mpSpawnProtectUntilMs = now + 1500L;
+                        float a = (float) (Math.random() * Math.PI * 2);
+                        float[] sp = pushOutOfObstacles((float) Math.cos(a) * 260f * dp, (float) Math.sin(a) * 260f * dp, playerRadius);
+                        playerX = sp[0]; playerY = sp[1]; prevPlayerX = sp[0]; prevPlayerY = sp[1]; playerVX = 0f; playerVY = 0f;
+                        shockwaves.add(new Shockwave(playerX, playerY, 68f * dp, Color.parseColor("#4ADE80")));
+                        floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "RESPAWNED!", Color.parseColor("#4ADE80")));
+                    }
+                } else {
+                    rp.targetX = Float.parseFloat(f[1]) * dp; rp.targetY = Float.parseFloat(f[2]) * dp;
+                    rp.angle = Integer.parseInt(f[3]) / 100f; rp.weapon = Integer.parseInt(f[4]);
+                    rp.hp = Float.parseFloat(f[5]); rp.shield = Float.parseFloat(f[6]);
+                    rp.female = "1".equals(f[7]);
+                    rp.walkPhase = Integer.parseInt(f[8]) / 100f; rp.slashPhase = Integer.parseInt(f[9]) / 100f;
+                    if (respRem > 0L) {
+                        if (!rp.dead) createExplosion(rp.x, rp.y, Color.parseColor("#EF4444"), 14);
+                        rp.dead = true; rp.respawnUntilMs = now + respRem;
+                    } else {
+                        if (rp.dead) shockwaves.add(new Shockwave(rp.x, rp.y, 68f * dp, Color.parseColor("#38BDF8")));
+                        rp.dead = false; rp.respawnUntilMs = 0L;
+                    }
+                }
+            }
+            for (int s = 0; s < 4; s++) if (!seenPeer[s] && s != myMpSlotId) mpPlayers[s].connected = false;
+
+            // Parse Enemies by netId
+            String[] eSections = enemyPart.split(";");
+            int eCount = Integer.parseInt(eSections[0]);
+            int[] seenIds = new int[eCount]; int seenCount = 0;
+            float[] radii = { 21f, 22.5f, 24f, 24.5f, 28f, 25f, 23f, 23.5f, 24f, 26.5f, 22f };
+            for (int i = 0; i < eCount && (i + 1) < eSections.length; i++) {
+                String[] ef = eSections[i + 1].split(",");
+                if (ef.length < 7) continue;
+                int netId = Integer.parseInt(ef[0]);
+                float ex = Float.parseFloat(ef[1]) * dp, ey = Float.parseFloat(ef[2]) * dp;
+                float eAng = Integer.parseInt(ef[3]) / 100f;
+                int eType = Math.max(0, Math.min(10, Integer.parseInt(ef[4])));
+                float eHp = Float.parseFloat(ef[5]), eMaxHp = Math.max(1f, Float.parseFloat(ef[6]));
+                seenIds[seenCount++] = netId;
+                Enemy matched = null;
+                for (int k = 0; k < enemies.size(); k++) if (enemies.get(k).netId == netId) { matched = enemies.get(k); break; }
+                if (matched != null) {
+                    long dtMs = now - matched.lastNetUpdateMs;
+                    if (dtMs >= 15L && dtMs <= 350L) {
+                        float dtSec = dtMs / 1000f, maxV = 360f * dp;
+                        matched.netVX = matched.netVX * 0.4f + Math.max(-maxV, Math.min(maxV, (ex - matched.netTargetX) / dtSec)) * 0.6f;
+                        matched.netVY = matched.netVY * 0.4f + Math.max(-maxV, Math.min(maxV, (ey - matched.netTargetY) / dtSec)) * 0.6f;
+                    } else { matched.netVX = 0f; matched.netVY = 0f; }
+                    matched.netTargetX = ex; matched.netTargetY = ey; matched.netTargetAngle = eAng;
+                    matched.type = eType; matched.radius = radii[eType] * dp;
+                    if (eType == ENEMY_DWELLER) {
+                        matched.dwellerState = (eMaxHp > 180f) ? 2 : 0;
+                        matched.radius = (matched.dwellerState == 2 ? 44f : 22f) * dp;
+                    }
+                    matched.hp = eHp; matched.maxHp = eMaxHp; matched.lastNetUpdateMs = now;
+
+                } else {
+                    Enemy ne = new Enemy(ex, ey, radii[eType] * dp, eMaxHp, 2.5f * dp, eType);
+                    ne.netId = netId; ne.hp = eHp; ne.angle = eAng; ne.netTargetAngle = eAng; ne.lastNetUpdateMs = now;
+                    enemies.add(ne);
+                }
+            }
+            for (int k = enemies.size() - 1; k >= 0; k--) {
+                boolean alive = false;
+                for (int s = 0; s < seenCount; s++) if (seenIds[s] == enemies.get(k).netId) { alive = true; break; }
+                if (!alive) { createExplosion(enemies.get(k).x, enemies.get(k).y, isSpaceMode ? Color.parseColor("#A855F7") : Color.parseColor("#DC2626"), 10); enemies.remove(k); }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void notifyMultiplayerHudIfChanged(long now) {
+        if (!isMultiplayer || mpListener == null) return;
+        int remSec = (int) ((Math.max(0L, mpMatchEndAtMs - now) + 999L) / 1000L);
+        StringBuilder top = new StringBuilder();
+        String leaderName = myPlayerName; int leaderScore = score; int tied = 0;
+        for (int s = 0; s < 4; s++) {
+            boolean active = (s == myMpSlotId) || mpPlayers[s].connected;
+            if (!active) continue;
+            String n = (s == myMpSlotId) ? myPlayerName : mpPlayers[s].name;
+            int sc = (s == myMpSlotId) ? score : mpPlayers[s].score;
+            if (top.length() > 0) top.append("  •  ");
+            top.append(n).append(": ").append(sc);
+            if (sc > leaderScore) { leaderScore = sc; leaderName = n; tied = 0; }
+            else if (sc == leaderScore && s != myMpSlotId) tied++;
+        }
+        String timeStr = String.format(Locale.US, "%02d:%02d", remSec / 60, remSec % 60);
+        String sub = "Time: " + timeStr + "  •  " + (tied > 0 ? "Tied" : (leaderName + " Leads"));
+        String key = top + "|" + sub;
+        if (!key.equals(lastHudKey)) {
+            lastHudKey = key;
+            final String fTop = top.toString(), fSub = sub;
+            post(() -> { if (mpListener != null && isMultiplayer) mpListener.onMultiplayerHudUpdated(fTop, fSub, remSec); });
+        }
+    }
+
+    private void triggerVisualExplosionOnly(float rx, float ry) {
+        shockwaves.add(new Shockwave(rx, ry, 92f * dp, Color.parseColor("#FB923C")));
+        createExplosion(rx, ry, Color.parseColor("#F97316"), 18);
+        createExplosion(rx, ry, Color.parseColor("#FDE047"), 10);
+        if (Math.hypot(playerX - rx, playerY - ry) < 260f * dp) {
+            screenShake = Math.max(screenShake, 9f * dp);
+            triggerVibration(45);
+        }
+        if (enemySoundEnabled) playSynthesizedWeaponSound(99, 0);
+    }
+
     @Override
     public void doFrame(long frameTimeNanos) {
         Choreographer.getInstance().removeFrameCallback(this);
         if (paused || gameOver) return;
 
         long now = System.currentTimeMillis();
+        boolean isAuthoritative = (!isMultiplayer || isMpHost);
+
         starPhase += 0.05f;
         playerRecoilOffset = (playerRecoilOffset > 0.2f) ? (playerRecoilOffset * 0.78f) : 0f;
+        if (playerSyringePhase > 0f) {
+            playerSyringePhase = Math.max(0f, playerSyringePhase - 0.022f);
+            float t = 1.0f - playerSyringePhase;
+            if (t >= 0.38f && !syringeInjectBurstDone) {
+                syringeInjectBurstDone = true;
+                spawnGreenHealPlusBurst(playerX, playerY, 10);
+                shockwaves.add(new Shockwave(playerX, playerY, 54f * dp, Color.parseColor("#4ADE80")));
+                screenShake = Math.max(screenShake, 2.5f * dp);
+                triggerVibration(35);
+            }
+        }
         if (currentWeapon == ThriveLegendWeaponPack.WEAPON_URUMI) {
             playerSlashPhase = Math.max(0f, playerSlashPhase - 0.062f);
         } else {
@@ -2312,101 +3659,123 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         if (isSpaceMode) for (Obstacle ob : obstacles) ob.rotationDeg = (ob.rotationDeg + ob.rotSpeed) % 360f;
 
         if (playing) {
-            if (currentWeapon == WEAPON_SNIPER) {
-                autoAimSniperTarget = findAutoAimSniperTarget();
-                if (autoAimSniperTarget != null && aimPointerId != -1) playerAngle = (float) Math.atan2(autoAimSniperTarget.y - playerY, autoAimSniperTarget.x - playerX);
-            } else autoAimSniperTarget = null;
+            boolean localAlive = !(isMultiplayer && mpLocalDead);
+            if (localAlive) {
+                if (currentWeapon == WEAPON_SNIPER) {
+                    autoAimSniperTarget = findAutoAimSniperTarget();
+                    if (autoAimSniperTarget != null && aimPointerId != -1) {
+                        playerAngle = (float) Math.atan2(autoAimSniperTarget.y - playerY, autoAimSniperTarget.x - playerX);
+                    }
+                } else autoAimSniperTarget = null;
 
-            float weightMult = getWeaponWeightSpeedMultiplier(currentWeapon);
-            float targetVX = moveDX * playerSpeed * weightMult, targetVY = moveDY * playerSpeed * weightMult;
+                float weightMult = getWeaponWeightSpeedMultiplier(currentWeapon);
+                float targetVX = moveDX * playerSpeed * weightMult, targetVY = moveDY * playerSpeed * weightMult;
 
-            if (isSpaceMode) {
-                playerVX = playerVX * 0.91f + targetVX * 0.09f; playerVY = playerVY * 0.91f + targetVY * 0.09f;
-                for (Obstacle ob : obstacles) {
-                    float gdx = ob.x - playerX, gdy = ob.y - playerY, gDist = (float) Math.hypot(gdx, gdy), gravRange = ob.radius * 3.4f;
-                    if (gDist > ob.radius && gDist < gravRange) {
-                        float pull = (1f - (gDist / gravRange)) * 0.14f * dp;
-                        playerVX += (gdx / gDist) * pull; playerVY += (gdy / gDist) * pull;
+                if (isSpaceMode) {
+                    playerVX = playerVX * 0.91f + targetVX * 0.09f; playerVY = playerVY * 0.91f + targetVY * 0.09f;
+                    for (Obstacle ob : obstacles) {
+                        float gdx = ob.x - playerX, gdy = ob.y - playerY, gDist = (float) Math.hypot(gdx, gdy), gravRange = ob.radius * 3.4f;
+                        if (gDist > ob.radius && gDist < gravRange) {
+                            float pull = (1f - (gDist / gravRange)) * 0.14f * dp;
+                            playerVX += (gdx / gDist) * pull; playerVY += (gdy / gDist) * pull;
+                        }
+                    }
+                    playerX += playerVX; playerY += playerVY;
+                } else { playerX += targetVX; playerY += targetVY; }
+
+                resolveEntityObstacleCollisions(true, null);
+                playerVelX = playerX - prevPlayerX; playerVelY = playerY - prevPlayerY;
+                prevPlayerX = playerX; prevPlayerY = playerY;
+
+                float moveMag = (float) Math.hypot(moveDX, moveDY);
+                if (moveMag > 0.08f) playerWalkPhase += moveMag * 0.34f * weightMult;
+
+                if (isSpaceMode && moveMag > 0.08f && Math.random() < 0.75f) {
+                    float cos = (float) Math.cos(playerAngle), sin = (float) Math.sin(playerAngle);
+                    for (int side = -1; side <= 1; side += 2) {
+                        float nozX = playerX - cos * playerRadius * 1.18f - sin * (playerRadius * 0.42f * side);
+                        float nozY = playerY - sin * playerRadius * 1.18f + cos * (playerRadius * 0.42f * side);
+                        particles.add(new Particle(nozX, nozY, -moveDX * 2.2f * dp, -moveDY * 2.2f * dp,
+                                3.4f * dp, side == -1 ? Color.parseColor("#38BDF8") : Color.parseColor("#60A5FA"), 13));
                     }
                 }
-                playerX += playerVX; playerY += playerVY;
-            } else { playerX += targetVX; playerY += targetVY; }
 
-            resolveEntityObstacleCollisions(true, null);
-            playerVelX = playerX - prevPlayerX; playerVelY = playerY - prevPlayerY;
-            prevPlayerX = playerX; prevPlayerY = playerY;
-
-            float moveMag = (float) Math.hypot(moveDX, moveDY);
-            if (moveMag > 0.08f) playerWalkPhase += moveMag * 0.34f * weightMult;
-
-            if (isSpaceMode && moveMag > 0.08f && Math.random() < 0.75f) {
-                float cos = (float) Math.cos(playerAngle), sin = (float) Math.sin(playerAngle);
-                for (int side = -1; side <= 1; side += 2) {
-                    float nozX = playerX - cos * playerRadius * 1.18f - sin * (playerRadius * 0.42f * side);
-                    float nozY = playerY - sin * playerRadius * 1.18f + cos * (playerRadius * 0.42f * side);
-                    particles.add(new Particle(nozX, nozY, -moveDX * 2.2f * dp, -moveDY * 2.2f * dp,
-                            3.4f * dp, side == -1 ? Color.parseColor("#38BDF8") : Color.parseColor("#60A5FA"), 13));
-                }
-            }
-
-            float distFromCenter = (float) Math.hypot(playerX, playerY);
-            if (distFromCenter > worldRadius - playerRadius) {
-                playerX = (playerX / distFromCenter) * (worldRadius - playerRadius);
-                playerY = (playerY / distFromCenter) * (worldRadius - playerRadius);
-                damagePlayer(0.25f, "Killed by Zone Border");
-                if (gameOver) return;
-            }
-
-            if (now - lastDamageTime > 4000 && playerShield < maxShield) playerShield = Math.min(maxShield, playerShield + 0.25f);
-            if (isShooting && now - lastShotTime >= getCurrentWeaponCooldown()) { lastShotTime = now; firePlayerWeapon(); }
-
-            if (now - lastCrateSpawnTime > 9500 && pickups.size() < 12) {
-                lastCrateSpawnTime = now;
-                float angle = (float) (Math.random() * Math.PI * 2), dist = (150f + (float) Math.random() * (worldRadius / dp - 280f)) * dp;
-                float[] safeDrop = pushOutOfObstacles((float) Math.cos(angle) * dist, (float) Math.sin(angle) * dist, 24f * dp);
-                pickups.add(new Pickup(safeDrop[0], safeDrop[1], 2 + (int) (Math.random() * 37)));
-            }
-
-            long baseSpawnMs = (currentDifficulty == 0) ? 2900L : (currentDifficulty == 1 ? 1850L : 1180L);
-            long minSpawnMs = (currentDifficulty == 0) ? 1500L : (currentDifficulty == 1 ? 750L : 460L);
-            int maxEnemies = (currentDifficulty == 0) ? 10 : (currentDifficulty == 1 ? 20 : 30);
-            if (now - lastEnemySpawnTime > Math.max(minSpawnMs, baseSpawnMs - waveCounter * 18L) && enemies.size() < maxEnemies) {
-                lastEnemySpawnTime = now; spawnEnemy();
-            }
-
-            // Status effects pass (Cryo Freeze, Acid Poison, Fire Burn, Bleed DoT)
-            for (int i = enemies.size() - 1; i >= 0; i--) {
-                Enemy e = enemies.get(i);
-                if (e.freezeTicks > 0) e.freezeTicks--;
-                if (e.poisonTicks > 0) {
-                    e.poisonTicks--;
-                    e.hp -= e.poisonDmgPerTick;
-                    if (e.poisonTicks % 14 == 0) {
-                        particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
-                                e.y + (float) ((Math.random() - 0.5) * e.radius),
-                                0f, -1.2f * dp, 3.2f * dp, Color.parseColor("#84CC16"), 14));
+                float distFromCenter = (float) Math.hypot(playerX, playerY);
+                if (distFromCenter > worldRadius - playerRadius) {
+                    playerX = (playerX / distFromCenter) * (worldRadius - playerRadius);
+                    playerY = (playerY / distFromCenter) * (worldRadius - playerRadius);
+                    if (isAuthoritative) {
+                        damagePlayer(0.25f, "Killed by Zone Border");
+                        if (gameOver) return;
                     }
-                    if (e.hp <= 0) { handleEnemyDefeated(i, e); continue; }
                 }
-                if (e.burnTicks > 0) {
-                    e.burnTicks--;
-                    e.hp -= 0.45f;
-                    if (e.burnTicks % 10 == 0) {
-                        particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
-                                e.y + (float) ((Math.random() - 0.5) * e.radius),
-                                0f, -1.6f * dp, 3.6f * dp, Color.parseColor("#F97316"), 12));
-                    }
-                    if (e.hp <= 0) { handleEnemyDefeated(i, e); continue; }
+
+                if (isAuthoritative && now - lastDamageTime > 4000 && playerShield < maxShield) {
+                    playerShield = Math.min(maxShield, playerShield + 0.25f);
                 }
-                if (e.bleedTicks > 0) {
-                    e.bleedTicks--;
-                    e.hp -= 0.50f;
-                    if (e.bleedTicks % 12 == 0) {
-                        particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
-                                e.y + (float) ((Math.random() - 0.5) * e.radius),
-                                0f, 1.2f * dp, 3.0f * dp, Color.parseColor("#DC2626"), 12));
+                if (isShooting && now - lastShotTime >= getCurrentWeaponCooldown()) {
+                    lastShotTime = now;
+                    firePlayerWeapon();
+                }
+            } else {
+                playerVelX = 0f; playerVelY = 0f;
+                isShooting = false;
+            }
+
+            // Host / Single-Player authoritative spawning & DoT status ticks
+            if (isAuthoritative) {
+                if (now - lastCrateSpawnTime > 9500 && pickups.size() < 12) {
+                    lastCrateSpawnTime = now;
+                    float angle = (float) (Math.random() * Math.PI * 2), dist = (150f + (float) Math.random() * (worldRadius / dp - 280f)) * dp;
+                    float[] safeDrop = pushOutOfObstacles((float) Math.cos(angle) * dist, (float) Math.sin(angle) * dist, 24f * dp);
+                    pickups.add(new Pickup(safeDrop[0], safeDrop[1], 2 + (int) (Math.random() * 37)));
+                }
+
+                long baseSpawnMs = (currentDifficulty == 0) ? 2900L : (currentDifficulty == 1 ? 1850L : 1180L);
+                long minSpawnMs = (currentDifficulty == 0) ? 1500L : (currentDifficulty == 1 ? 750L : 460L);
+                int maxEnemies = (currentDifficulty == 0) ? 10 : (currentDifficulty == 1 ? 20 : 30);
+                if (now - lastEnemySpawnTime > Math.max(minSpawnMs, baseSpawnMs - waveCounter * 18L) && enemies.size() < maxEnemies) {
+                    lastEnemySpawnTime = now;
+                    spawnEnemy();
+                }
+                if (nextDwellerSpawnTime > 0L && now >= nextDwellerSpawnTime && !hasActiveDweller()) {
+                    spawnDweller();
+                }
+
+                // Status effects pass (Cryo Freeze, Acid Poison, Fire Burn, Bleed DoT)
+                for (int i = enemies.size() - 1; i >= 0; i--) {
+                    Enemy e = enemies.get(i);
+                    if (e.freezeTicks > 0) e.freezeTicks--;
+                    if (e.poisonTicks > 0) {
+                        e.poisonTicks--;
+                        e.hp -= e.poisonDmgPerTick;
+                        if (e.poisonTicks % 14 == 0) {
+                            particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
+                                    e.y + (float) ((Math.random() - 0.5) * e.radius),
+                                    0f, -1.2f * dp, 3.2f * dp, Color.parseColor("#84CC16"), 14));
+                        }
+                        if (e.hp <= 0) { handleEnemyDefeated(i, e); continue; }
                     }
-                    if (e.hp <= 0) { handleEnemyDefeated(i, e); continue; }
+                    if (e.burnTicks > 0) {
+                        e.burnTicks--;
+                        e.hp -= 0.45f;
+                        if (e.burnTicks % 10 == 0) {
+                            particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
+                                    e.y + (float) ((Math.random() - 0.5) * e.radius),
+                                    0f, -1.6f * dp, 3.6f * dp, Color.parseColor("#F97316"), 12));
+                        }
+                        if (e.hp <= 0) { handleEnemyDefeated(i, e); continue; }
+                    }
+                    if (e.bleedTicks > 0) {
+                        e.bleedTicks--;
+                        e.hp -= 0.50f;
+                        if (e.bleedTicks % 12 == 0) {
+                            particles.add(new Particle(e.x + (float) ((Math.random() - 0.5) * e.radius),
+                                    e.y + (float) ((Math.random() - 0.5) * e.radius),
+                                    0f, 1.2f * dp, 3.0f * dp, Color.parseColor("#DC2626"), 12));
+                        }
+                        if (e.hp <= 0) { handleEnemyDefeated(i, e); continue; }
+                    }
                 }
             }
 
@@ -2419,7 +3788,6 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 else if (b.weaponType == ThriveWeaponPack.WEAPON_ACID_SPRAYER) { b.radius += 0.38f * dp; b.dx *= 0.95f; b.dy *= 0.95f; }
                 else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) { b.dx *= 0.975f; b.dy *= 0.975f; }
                 else if (b.weaponType == ThriveWeaponPack.WEAPON_PLASMA_RIFLE && b.fromPlayer) {
-                    // Homing plasma curve toward nearest enemy
                     Enemy target = null; float bestD = 340f * dp;
                     for (Enemy e : enemies) {
                         float d = (float) Math.hypot(e.x - b.x, e.y - b.y);
@@ -2432,7 +3800,6 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                         b.dy = b.dy * 0.88f + ty * 0.12f;
                     }
                 } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN && b.fromPlayer) {
-                    // Lock-on missile hunts highest-HP enemy and accelerates
                     Enemy target = null; float bestScore = -1f;
                     for (Enemy e : enemies) {
                         float d = (float) Math.hypot(e.x - b.x, e.y - b.y);
@@ -2452,17 +3819,26 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                     particles.add(new Particle(b.x - b.dx * 0.4f, b.y - b.dy * 0.4f,
                             (float) ((Math.random() - 0.5) * 1.5f * dp), (float) ((Math.random() - 0.5) * 1.5f * dp), 4.8f * dp, Color.parseColor("#CBD5E1"), 16));
                 } else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN && b.fromPlayer) {
-                    // Black hole vortex pulls & crushes nearby enemies
-                    float pullRange = 190f * dp;
-                    for (int i = enemies.size() - 1; i >= 0; i--) {
-                        Enemy e = enemies.get(i);
-                        float dx = b.x - e.x, dy = b.y - e.y, d = (float) Math.hypot(dx, dy);
-                        if (d > 4f && d < pullRange) {
-                            float pull = (1f - d / pullRange) * 5.2f * dp;
-                            e.x += (dx / d) * pull; e.y += (dy / d) * pull;
-                            resolveEntityObstacleCollisions(false, e);
-                            e.hp -= 1.35f;
-                            if (e.hp <= 0) handleEnemyDefeated(i, e);
+                    if (isAuthoritative) {
+                        float pullRange = 190f * dp;
+                        for (int i = enemies.size() - 1; i >= 0; i--) {
+                            Enemy e = enemies.get(i);
+                            float dx = b.x - e.x, dy = b.y - e.y, d = (float) Math.hypot(dx, dy);
+                            if (d > 4f && d < pullRange) {
+                                float pull = (1f - d / pullRange) * 5.2f * dp;
+                                e.x += (dx / d) * pull; e.y += (dy / d) * pull;
+                                resolveEntityObstacleCollisions(false, e);
+                                e.hp -= 1.35f;
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
+                            }
+                        }
+                    } else if (b.damage > 0f && b.life % 10 == 0) {
+                        float pullRange = 190f * dp;
+                        for (int i = enemies.size() - 1; i >= 0; i--) {
+                            Enemy e = enemies.get(i);
+                            if (Math.hypot(b.x - e.x, b.y - e.y) < pullRange) {
+                                applyOrReportPlayerHit(i, e, 14f, 0);
+                            }
                         }
                     }
                     if (b.life % 3 == 0) {
@@ -2481,13 +3857,16 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                             (float) ((Math.random() - 0.5) * 1.6f * dp), (float) ((Math.random() - 0.5) * 1.6f * dp), 4.6f * dp, Color.parseColor("#F97316"), 13));
                 }
 
-
-                // Obstacle collision (with bounce/ricochet for Grenade Launcher & Sawblade)
+                // Obstacle collision (with bounce/ricochet & Barrett wall-pierce)
                 boolean hitObstacle = false;
                 for (Obstacle ob : obstacles) {
                     float solidR = ob.radius * 0.80f + b.radius;
                     float odx = b.x - ob.x, ody = b.y - ob.y, odist = (float) Math.hypot(odx, ody);
                     if (odist < solidR) {
+                        if (b.weaponType == ThriveRealWeaponPack.WEAPON_BARRETT) {
+                            createExplosion(b.x, b.y, Color.parseColor("#FDE047"), 3);
+                            continue;
+                        }
                         if ((b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER || b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE) && b.bouncesLeft > 0) {
                             b.bouncesLeft--;
                             float nx = (odist > 0.01f) ? (odx / odist) : 1f, ny = (odist > 0.01f) ? (ody / odist) : 0f;
@@ -2504,26 +3883,42 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                             break;
                         }
                         hitObstacle = true;
-                        if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, b.fromPlayer, b.sourceCause);
-                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) triggerClusterExplosion(b.x, b.y);
-                        else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) triggerJavelinBlast(b.x, b.y);
-                        else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) triggerFlashNapalmBlast(b.x, b.y);
-                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
-                            shockwaves.add(new Shockwave(b.x, b.y, 115f * dp, Color.parseColor("#A855F7")));
-                            createExplosion(b.x, b.y, Color.parseColor("#C084FC"), 18);
-                            for (int i = enemies.size() - 1; i >= 0; i--) {
-                                Enemy e = enemies.get(i);
-                                if (Math.hypot(e.x - b.x, e.y - b.y) <= 115f * dp + e.radius) {
-                                    e.hp -= 85f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "CRUSH -85", Color.parseColor("#C084FC")));
-                                    if (e.hp <= 0) handleEnemyDefeated(i, e);
+                        if (isAuthoritative) {
+                            if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB
+                                    || (!b.fromPlayer && (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER
+                                    || b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN
+                                    || b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH
+                                    || b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN))) {
+                                triggerRocketExplosion(b.x, b.y, b.fromPlayer, b.sourceCause);
+                            } else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) triggerClusterExplosion(b.x, b.y);
+                            else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) triggerJavelinBlast(b.x, b.y);
+                            else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) triggerFlashNapalmBlast(b.x, b.y);
+                            else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
+                                shockwaves.add(new Shockwave(b.x, b.y, 115f * dp, Color.parseColor("#A855F7")));
+                                createExplosion(b.x, b.y, Color.parseColor("#C084FC"), 18);
+                                for (int i = enemies.size() - 1; i >= 0; i--) {
+                                    Enemy e = enemies.get(i);
+                                    if (Math.hypot(e.x - b.x, e.y - b.y) <= 115f * dp + e.radius) {
+                                        e.hp -= 85f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "CRUSH -85", Color.parseColor("#C084FC")));
+                                        if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
+                                    }
                                 }
+                            } else createExplosion(b.x, b.y, isSpaceMode ? Color.parseColor("#94A3B8") : Color.parseColor("#28C76F"), 3);
+                        } else {
+                            if (b.fromPlayer && b.damage > 0f) {
+                                if (b.weaponType == WEAPON_ROCKET) reportClientAoEHit(b.x, b.y, 120f * dp, 130f, 0.45f, 0, true);
+                                else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) reportClientAoEHit(b.x, b.y, 105f * dp, 110f, 0.40f, 0, true);
+                                else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) reportClientAoEHit(b.x, b.y, 150f * dp, 175f, 0.35f, 0, false);
+                                else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) reportClientAoEHit(b.x, b.y, 112f * dp, 105f, 0.38f, 3, true);
+                                else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) reportClientAoEHit(b.x, b.y, 115f * dp, 85f, 0f, 0, false);
+                                else createExplosion(b.x, b.y, isSpaceMode ? Color.parseColor("#94A3B8") : Color.parseColor("#28C76F"), 4);
+                            } else if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) {
+                                triggerVisualExplosionOnly(b.x, b.y);
+                            } else {
+                                createExplosion(b.x, b.y, isSpaceMode ? Color.parseColor("#94A3B8") : Color.parseColor("#28C76F"), 4);
                             }
-                        } else createExplosion(b.x, b.y, isSpaceMode ? Color.parseColor("#94A3B8") : Color.parseColor("#28C76F"), 3);
+                        }
                         break;
-                    }
-                    if (b.weaponType == ThriveRealWeaponPack.WEAPON_BARRETT) {
-                        createExplosion(b.x, b.y, Color.parseColor("#FDE047"), 3);
-                        continue; // .50 BMG punches straight through walls!
                     }
                 }
                 if (hitObstacle) { bIt.remove(); if (gameOver) return; continue; }
@@ -2540,52 +3935,143 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 }
 
                 if (b.life <= 0 || distCenter > worldRadius + 100f * dp) {
-                    if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, b.fromPlayer, b.sourceCause);
-                    else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) triggerClusterExplosion(b.x, b.y);
-                    else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
-                        shockwaves.add(new Shockwave(b.x, b.y, 115f * dp, Color.parseColor("#A855F7")));
-                        createExplosion(b.x, b.y, Color.parseColor("#C084FC"), 18);
-                        for (int i = enemies.size() - 1; i >= 0; i--) {
-                            Enemy e = enemies.get(i);
-                            if (Math.hypot(e.x - b.x, e.y - b.y) <= 115f * dp + e.radius) {
-                                e.hp -= 85f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "IMPLODE -85", Color.parseColor("#C084FC")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                    if (isAuthoritative) {
+                        if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, b.fromPlayer, b.sourceCause);
+                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) triggerClusterExplosion(b.x, b.y);
+                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
+                            shockwaves.add(new Shockwave(b.x, b.y, 115f * dp, Color.parseColor("#A855F7")));
+                            createExplosion(b.x, b.y, Color.parseColor("#C084FC"), 18);
+                            for (int i = enemies.size() - 1; i >= 0; i--) {
+                                Enemy e = enemies.get(i);
+                                if (Math.hypot(e.x - b.x, e.y - b.y) <= 115f * dp + e.radius) {
+                                    e.hp -= 85f; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "IMPLODE -85", Color.parseColor("#C084FC")));
+                                    if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
+                                }
                             }
                         }
+                        else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) triggerJavelinBlast(b.x, b.y);
+                        else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) triggerFlashNapalmBlast(b.x, b.y);
+                    } else if (b.fromPlayer && b.damage > 0f) {
+                        if (b.weaponType == WEAPON_ROCKET) reportClientAoEHit(b.x, b.y, 120f * dp, 130f, 0.45f, 0, true);
+                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) reportClientAoEHit(b.x, b.y, 105f * dp, 110f, 0.40f, 0, true);
+                        else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) reportClientAoEHit(b.x, b.y, 150f * dp, 175f, 0.35f, 0, false);
+                        else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) reportClientAoEHit(b.x, b.y, 112f * dp, 105f, 0.38f, 3, true);
+                        else if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) reportClientAoEHit(b.x, b.y, 115f * dp, 85f, 0f, 0, false);
+                    } else if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) {
+                        triggerVisualExplosionOnly(b.x, b.y);
                     }
-                    else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) triggerJavelinBlast(b.x, b.y);
-                    else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) triggerFlashNapalmBlast(b.x, b.y);
                     bIt.remove(); if (gameOver) return; continue;
                 }
 
                 if (b.fromPlayer) {
-                    if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) continue; // Vortex pulls continuously until collapse
+                    if (b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) continue;
                     boolean removeBullet = false;
                     for (int i = enemies.size() - 1; i >= 0; i--) {
                         Enemy e = enemies.get(i);
                         if (Math.hypot(b.x - e.x, b.y - e.y) < e.radius + b.radius) {
+                            // Visual-only synced bullet (Host/Squadmate shot)
+                            if (b.damage <= 0f) {
+                                createExplosion(b.x, b.y, Color.parseColor("#38BDF8"), 4);
+                                removeBullet = true;
+                                break;
+                            }
+
+                            // Multiplayer Client: report exact hit to Host by enemy netId
+                            if (!isAuthoritative) {
+                                if (b.piercedEnemies != null && b.piercedEnemies.contains(e)) continue;
+                                if (e.type == ENEMY_KNIFE_RUSHER && b.weaponType != ThriveWeaponPack.WEAPON_SAWBLADE
+                                        && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
+                                    e.slashPhase = 1.0f; createExplosion(b.x, b.y, Color.parseColor("#FDE047"), 5);
+                                    if (now - e.lastBlockTextTime > 650) { e.lastBlockTextTime = now; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); }
+                                    playBeep(ToneGenerator.TONE_PROP_NACK, 20); removeBullet = true; break;
+                                }
+                                if (b.weaponType == WEAPON_ROCKET) {
+                                    reportClientAoEHit(b.x, b.y, 120f * dp, 130f, 0.45f, 0, true); removeBullet = true; break;
+                                } else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) {
+                                    reportClientAoEHit(b.x, b.y, 105f * dp, 110f, 0.40f, 0, true); removeBullet = true; break;
+                                } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) {
+                                    reportClientAoEHit(b.x, b.y, 150f * dp, 175f, 0.35f, 0, false); removeBullet = true; break;
+                                } else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) {
+                                    reportClientAoEHit(b.x, b.y, 112f * dp, 105f, 0.38f, 3, true); removeBullet = true; break;
+                                }
+                                int stFlag = 0;
+                                float hitDmg = b.damage;
+                                if (b.weaponType == ThriveWeaponPack.WEAPON_CRYO_CANNON) {
+                                    stFlag = 1;
+                                    if (e.freezeTicks > 0) hitDmg *= 2f;
+                                } else if (b.weaponType == ThriveWeaponPack.WEAPON_ACID_SPRAYER) stFlag = 2;
+                                else if (b.weaponType == ThriveRealWeaponPack.WEAPON_AA12
+                                        || (b.weaponType == ThriveLegendWeaponPack.WEAPON_M249_SAW && "TRACER".equals(b.sourceCause))) stFlag = 3;
+
+                                applyOrReportPlayerHit(i, e, hitDmg, stFlag);
+                                createExplosion(b.x, b.y, Color.parseColor("#38BDF8"), 5);
+                                if (b.weaponType == ThriveWeaponPack.WEAPON_PLASMA_RIFLE) {
+                                    shockwaves.add(new Shockwave(b.x, b.y, 65f * dp, Color.parseColor("#E879F9")));
+                                    for (int k = enemies.size() - 1; k >= 0; k--) {
+                                        Enemy near = enemies.get(k);
+                                        if (near != e && Math.hypot(near.x - b.x, near.y - b.y) <= 65f * dp + near.radius) {
+                                            applyOrReportPlayerHit(k, near, 28f, 0);
+                                        }
+                                    }
+                                }
+                                boolean fullPierce = (b.weaponType == ThriveWeaponPack.WEAPON_CROSSBOW
+                                        || b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE
+                                        || b.weaponType == ThriveRealWeaponPack.WEAPON_BARRETT
+                                        || (b.weaponType == ThriveLegendWeaponPack.WEAPON_M1_GARAND && "PING".equals(b.sourceCause)));
+                                boolean twoPierce = (b.weaponType == ThriveRealWeaponPack.WEAPON_P90
+                                        || b.weaponType == ThriveLegendWeaponPack.WEAPON_STEYR_AUG);
+                                if (fullPierce) {
+                                    if (b.piercedEnemies != null) b.piercedEnemies.add(e);
+                                } else if (twoPierce) {
+                                    if (b.piercedEnemies != null) b.piercedEnemies.add(e);
+                                    if (b.piercedEnemies == null || b.piercedEnemies.size() >= 2) { removeBullet = true; break; }
+                                } else {
+                                    removeBullet = true; break;
+                                }
+                                continue;
+                            }
                             if (b.piercedEnemies != null && b.piercedEnemies.contains(e)) continue;
 
                             // Assassin close-range shield (Ripper Sawblade bypasses it!)
+                            float shooterX = (b.ownerId >= 1 && b.ownerId <= 3) ? mpPlayers[b.ownerId].x : playerX;
+                            float shooterY = (b.ownerId >= 1 && b.ownerId <= 3) ? mpPlayers[b.ownerId].y : playerY;
                             if (e.type == ENEMY_KNIFE_RUSHER && b.weaponType != ThriveWeaponPack.WEAPON_SAWBLADE
-                                    && Math.hypot(e.x - playerX, e.y - playerY) <= assassinCloseShieldRadius) {
+                                    && Math.hypot(e.x - shooterX, e.y - shooterY) <= assassinCloseShieldRadius) {
                                 e.slashPhase = 1.0f; createExplosion(b.x, b.y, Color.parseColor("#FDE047"), 5);
                                 if (now - e.lastBlockTextTime > 650) { e.lastBlockTextTime = now; floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "USE KNIFE!", Color.parseColor("#FACC15"))); }
                                 playBeep(ToneGenerator.TONE_PROP_NACK, 20); removeBullet = true; break;
                             }
 
-                            if (b.weaponType == WEAPON_ROCKET) {
-                                triggerRocketExplosion(b.x, b.y, true, ""); removeBullet = true; break;
-                            } else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) {
-                                triggerClusterExplosion(b.x, b.y); removeBullet = true; break;
+                            if (b.weaponType == WEAPON_ROCKET || b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER
+                                    || b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN || b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) {
+                                if (b.ownerId >= 1 && b.ownerId <= 3) {
+                                    float rad = 115f * dp;
+                                    shockwaves.add(new Shockwave(b.x, b.y, rad, Color.parseColor("#38BDF8")));
+                                    createExplosion(b.x, b.y, Color.parseColor("#F97316"), 16);
+                                    for (int k = enemies.size() - 1; k >= 0; k--) {
+                                        Enemy near = enemies.get(k);
+                                        if (Math.hypot(near.x - b.x, near.y - b.y) <= rad + near.radius) {
+                                            near.hp -= b.damage;
+                                            if (near.hp <= 0) handleEnemyDefeatedBy(k, near, b.ownerId);
+                                        }
+                                    }
+                                } else if (b.weaponType == WEAPON_ROCKET) {
+                                    triggerRocketExplosion(b.x, b.y, true, "");
+                                } else if (b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER) {
+                                    triggerClusterExplosion(b.x, b.y);
+                                } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) {
+                                    triggerJavelinBlast(b.x, b.y);
+                                } else {
+                                    triggerFlashNapalmBlast(b.x, b.y);
+                                }
+                                removeBullet = true; break;
                             } else if (b.weaponType == ThriveWeaponPack.WEAPON_CROSSBOW || b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE) {
                                 if (b.piercedEnemies != null) b.piercedEnemies.add(e);
                                 e.hp -= b.damage;
                                 boolean isSaw = (b.weaponType == ThriveWeaponPack.WEAPON_SAWBLADE);
                                 createExplosion(b.x, b.y, isSaw ? Color.parseColor("#F43F5E") : Color.parseColor("#38BDF8"), 7);
                                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, (isSaw ? "SLICE -" : "PIERCE -") + (int) b.damage, isSaw ? Color.parseColor("#F43F5E") : Color.parseColor("#7DD3FC")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
-                                // Pierces right through — do NOT set removeBullet!
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                             } else if (b.weaponType == ThriveWeaponPack.WEAPON_CRYO_CANNON) {
                                 boolean wasFrozen = (e.freezeTicks > 0);
                                 float dmg = wasFrozen ? (b.damage * 2f) : b.damage;
@@ -2593,7 +4079,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                                 e.hp -= dmg;
                                 createExplosion(b.x, b.y, Color.parseColor("#67E8F9"), wasFrozen ? 10 : 6);
                                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, wasFrozen ? "SHATTER -" + (int) dmg : "FROZEN!", Color.parseColor("#67E8F9")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
                             } else if (b.weaponType == ThriveWeaponPack.WEAPON_ACID_SPRAYER) {
                                 e.hp -= b.damage;
@@ -2601,44 +4087,41 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                                 e.poisonDmgPerTick = 0.40f;
                                 createExplosion(b.x, b.y, Color.parseColor("#84CC16"), 5);
                                 if (Math.random() < 0.35) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "ACID MELT!", Color.parseColor("#A3E635")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
                             } else if (b.weaponType == ThriveWeaponPack.WEAPON_PLASMA_RIFLE) {
                                 e.hp -= b.damage;
                                 shockwaves.add(new Shockwave(b.x, b.y, 65f * dp, Color.parseColor("#E879F9")));
                                 createExplosion(b.x, b.y, Color.parseColor("#E879F9"), 9);
                                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "PLASMA -" + (int) b.damage, Color.parseColor("#E879F9")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
-                                // Splash damage to nearby foes
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 for (int k = enemies.size() - 1; k >= 0; k--) {
                                     Enemy near = enemies.get(k);
                                     if (near != e && Math.hypot(near.x - b.x, near.y - b.y) <= 65f * dp + near.radius) {
                                         near.hp -= 28f;
-                                        if (near.hp <= 0) handleEnemyDefeated(k, near);
+                                        if (near.hp <= 0) handleEnemyDefeatedBy(k, near, b.ownerId);
                                     }
                                 }
                                 removeBullet = true; break;
-                            } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN) {
-                                triggerJavelinBlast(b.x, b.y); removeBullet = true; break;
                             } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_BARRETT) {
                                 if (b.piercedEnemies != null) b.piercedEnemies.add(e);
                                 e.hp -= b.damage;
                                 shockwaves.add(new Shockwave(e.x, e.y, 48f * dp, Color.parseColor("#EF4444")));
                                 createExplosion(e.x, e.y, Color.parseColor("#FDE047"), 10);
                                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, ".50 CAL -195!", Color.parseColor("#EF4444")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                             } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_P90) {
                                 if (b.piercedEnemies != null) b.piercedEnemies.add(e);
                                 e.hp -= b.damage;
                                 createExplosion(b.x, b.y, Color.parseColor("#60A5FA"), 4);
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 if (b.piercedEnemies == null || b.piercedEnemies.size() >= 2) { removeBullet = true; break; }
                             } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_AA12) {
                                 e.hp -= b.damage;
                                 e.burnTicks = Math.min(200, e.burnTicks + 110);
                                 createExplosion(b.x, b.y, Color.parseColor("#F97316"), 5);
                                 if (Math.random() < 0.28) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "IGNITED!", Color.parseColor("#FB923C")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
                             } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_AK47 || b.weaponType == ThriveRealWeaponPack.WEAPON_TOMMY) {
                                 e.hp -= b.damage;
@@ -2647,35 +4130,33 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                                 e.x += (b.dx / bSpd) * kb; e.y += (b.dy / bSpd) * kb;
                                 resolveEntityObstacleCollisions(false, e);
                                 createExplosion(b.x, b.y, Color.parseColor("#F59E0B"), 5);
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
                             } else if (b.weaponType == ThriveRealWeaponPack.WEAPON_REVOLVER && "CRIT".equals(b.sourceCause)) {
                                 e.hp -= b.damage;
                                 shockwaves.add(new Shockwave(e.x, e.y, 42f * dp, Color.parseColor("#FDE047")));
                                 createExplosion(e.x, e.y, Color.parseColor("#FEF08A"), 11);
                                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "HEADSHOT -145!", Color.parseColor("#FDE047")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
-                            } else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH) {
-                                triggerFlashNapalmBlast(b.x, b.y); removeBullet = true; break;
                             } else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M1_GARAND && "PING".equals(b.sourceCause)) {
                                 if (b.piercedEnemies != null) b.piercedEnemies.add(e);
                                 e.hp -= b.damage;
                                 shockwaves.add(new Shockwave(e.x, e.y, 40f * dp, Color.parseColor("#FDE047")));
                                 createExplosion(e.x, e.y, Color.parseColor("#FACC15"), 10);
                                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "PING -132!", Color.parseColor("#FDE047")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                             } else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_STEYR_AUG) {
                                 if (b.piercedEnemies != null) b.piercedEnemies.add(e);
                                 e.hp -= b.damage;
                                 createExplosion(b.x, b.y, Color.parseColor("#4ADE80"), 5);
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 if (b.piercedEnemies == null || b.piercedEnemies.size() >= 2) { removeBullet = true; break; }
                             } else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_M249_SAW && "TRACER".equals(b.sourceCause)) {
                                 e.hp -= b.damage;
                                 e.burnTicks = Math.min(200, e.burnTicks + 95);
                                 createExplosion(b.x, b.y, Color.parseColor("#F97316"), 6);
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
                             } else if (b.weaponType == ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL) {
                                 e.hp -= b.damage;
@@ -2683,23 +4164,46 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                                 e.x += (b.dx / bSpd) * 9f * dp; e.y += (b.dy / bSpd) * 9f * dp;
                                 resolveEntityObstacleCollisions(false, e);
                                 createExplosion(b.x, b.y, Color.parseColor("#FB923C"), 4);
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
                             } else {
-                                e.hp -= b.damage; createExplosion(b.x, b.y, b.weaponType == WEAPON_FLAMETHROWER ? Color.parseColor("#FB923C") : Color.parseColor("#EF4444"), 5);
+                                e.hp -= b.damage;
+                                createExplosion(b.x, b.y, b.weaponType == WEAPON_FLAMETHROWER ? Color.parseColor("#FB923C") : Color.parseColor("#EF4444"), 5);
                                 if (b.weaponType == WEAPON_SNIPER) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "SNIPED -220!", Color.parseColor("#EF4444")));
                                 else if (b.weaponType == WEAPON_FLAMETHROWER) floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "BURN -" + (int) b.damage, Color.parseColor("#FB923C")));
-                                if (e.hp <= 0) handleEnemyDefeated(i, e);
+                                if (e.hp <= 0) handleEnemyDefeatedBy(i, e, b.ownerId);
                                 removeBullet = true; break;
                             }
                         }
                     }
                     if (removeBullet) bIt.remove();
-                } else if (Math.hypot(b.x - playerX, b.y - playerY) < playerRadius + b.radius) {
-                    if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerRocketExplosion(b.x, b.y, false, b.sourceCause);
+                } else if (isAuthoritative && localAlive && Math.hypot(b.x - playerX, b.y - playerY) < playerRadius + b.radius) {
+                    if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB
+                            || b.weaponType == ThriveWeaponPack.WEAPON_GRENADE_LAUNCHER
+                            || b.weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN
+                            || b.weaponType == ThriveLegendWeaponPack.WEAPON_M202_FLASH
+                            || b.weaponType == ThriveWeaponPack.WEAPON_GRAVITY_GUN) {
+                        triggerRocketExplosion(b.x, b.y, false, b.sourceCause);
+                    }
                     else { createExplosion(b.x, b.y, Color.parseColor("#38BDF8"), 6); damagePlayer(b.damage, b.sourceCause); }
                     bIt.remove();
                     if (gameOver) return;
+                } else if (!isAuthoritative && !b.fromPlayer) {
+                    if (localAlive && Math.hypot(b.x - playerX, b.y - playerY) < playerRadius + b.radius) {
+                        if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerVisualExplosionOnly(b.x, b.y);
+                        else createExplosion(b.x, b.y, Color.parseColor("#38BDF8"), 6);
+                        bIt.remove();
+                    } else {
+                        for (int s = 0; s < 4; s++) {
+                            if (s == myMpSlotId || !mpPlayers[s].connected || mpPlayers[s].dead) continue;
+                            if (Math.hypot(b.x - mpPlayers[s].x, b.y - mpPlayers[s].y) < playerRadius + b.radius) {
+                                if (b.weaponType == WEAPON_ROCKET || b.weaponType == WEAPON_BOMB) triggerVisualExplosionOnly(b.x, b.y);
+                                else createExplosion(b.x, b.y, Color.parseColor("#38BDF8"), 5);
+                                bIt.remove();
+                                break;
+                            }
+                        }
+                    }
                 }
             }
             if (!pendingBullets.isEmpty()) {
@@ -2707,20 +4211,39 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 pendingBullets.clear();
             }
 
-            if (updateEnemiesWithIndependentAI(now)) return;
-            updateGoldenPowerUpsAndShadows(now);
+            if (isAuthoritative) {
+                if (updateEnemiesWithIndependentAI(now)) return;
+                updateGoldenPowerUpsAndShadows(now);
+            }
+
+            if (isMultiplayer) {
+                updateMultiplayerTick(now);
+                if (gameOver) return;
+            }
 
             Iterator<Pickup> pIt = pickups.iterator();
             while (pIt.hasNext()) {
                 Pickup pk = pIt.next(); pk.life--;
                 if (pk.life <= 0) { pIt.remove(); continue; }
-                if (Math.hypot(playerX - pk.x, playerY - pk.y) < playerRadius + 24f * dp) {
+                if (localAlive && Math.hypot(playerX - pk.x, playerY - pk.y) < playerRadius + 24f * dp) {
                     if (pk.kind == 0) {
-                        playerHP = Math.min(maxHP, playerHP + 30f); createExplosion(pk.x, pk.y, Color.parseColor("#4CD964"), 8);
-                        floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+30 HP", Color.parseColor("#4ADE80"))); playBeep(ToneGenerator.TONE_PROP_ACK, 40);
+                        if (playerHP < maxHP && storedHealthKits == 0) {
+                            applyHealthKitHeal(true);
+                        } else {
+                            storedHealthKits++;
+                            createExplosion(pk.x, pk.y, Color.parseColor("#4CD964"), 6);
+                            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+1 MEDKIT (" + storedHealthKits + ")", Color.parseColor("#4ADE80")));
+                            playBeep(ToneGenerator.TONE_PROP_ACK, 35);
+                        }
                     } else if (pk.kind == 1) {
-                        playerShield = Math.min(maxShield, playerShield + 40f); createExplosion(pk.x, pk.y, Color.parseColor("#29B6F6"), 8);
-                        floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+40 SHIELD", Color.parseColor("#38BDF8"))); playBeep(ToneGenerator.TONE_PROP_ACK, 40);
+                        if (playerShield < maxShield && storedShields == 0) {
+                            applyShieldFullRecharge(true);
+                        } else {
+                            storedShields++;
+                            createExplosion(pk.x, pk.y, Color.parseColor("#29B6F6"), 6);
+                            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius, "+1 SHIELD (" + storedShields + ")", Color.parseColor("#38BDF8")));
+                            playBeep(ToneGenerator.TONE_PROP_ACK, 35);
+                        }
                     } else {
                         int wMap = ThriveWeaponPack.mapPickupKindToWeapon(pk.kind);
                         equipWeapon(wMap); createExplosion(pk.x, pk.y, Color.parseColor("#FACC15"), 10);
@@ -2737,11 +4260,21 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         for (int i = floatingTexts.size() - 1; i >= 0; i--) { FloatingText ft = floatingTexts.get(i); ft.y -= 1.2f * dp; if (--ft.life <= 0) floatingTexts.remove(i); }
         for (int i = particles.size() - 1; i >= 0; i--) { Particle p = particles.get(i); p.x += p.dx; p.y += p.dy; p.dx *= 0.92f; p.dy *= 0.92f; if (--p.life <= 0) particles.remove(i); }
         for (int i = shockwaves.size() - 1; i >= 0; i--) { Shockwave sw = shockwaves.get(i); sw.currentRadius += (sw.maxRadius - sw.currentRadius) * 0.25f; sw.alpha -= 14; if (sw.alpha <= 0) shockwaves.remove(i); }
+        for (int i = healPlusEffects.size() - 1; i >= 0; i--) { HealPlus hp = healPlusEffects.get(i); hp.x += hp.dx; hp.y += hp.dy; if (--hp.life <= 0) healPlusEffects.remove(i); }
         if (isPlayerFemale) {
             playerHairChain.update(playerX, playerY, playerAngle, playerRadius, starPhase, isSpaceMode);
         }
+        if (playing && currentWeapon == ThriveLegendWeaponPack.WEAPON_SCYTHE
+                && ThriveLegendWeaponPack.isScytheRedGlowActive(now) && Math.random() < 0.55) {
+            float eAng = playerAngle + (float) ((Math.random() - 0.5) * 1.4);
+            float eDist = playerRadius * (1.2f + (float) Math.random() * 1.4f);
+            particles.add(new Particle(playerX + (float) Math.cos(eAng) * eDist,
+                    playerY + (float) Math.sin(eAng) * eDist,
+                    (float) ((Math.random() - 0.5) * 2.2f * dp), (float) ((Math.random() - 0.5) * 2.2f * dp),
+                    (2.2f + (float) Math.random() * 2.0f) * dp, Color.parseColor("#EF4444"), 14));
+        }
         for (Enemy e : enemies) {
-            if (e.type == ENEMY_ELECTRIC) {
+            if (e.type == ENEMY_ELECTRIC || (e.type == ENEMY_DWELLER && e.isFemale && e.dwellerState >= 1)) {
                 if (e.hairChain == null) e.hairChain = new ThriveCharacterRenderer.HairPhysicsChain();
                 e.hairChain.update(e.x, e.y, e.angle, e.radius, starPhase, isSpaceMode);
             }
@@ -2801,7 +4334,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
         paint.setAlpha(255);
 
-        if (playing && !gameOver && !isCapturingSnapshot && aimPointerId != -1) drawWeaponScopeSight(canvas);
+        if (playing && !gameOver && !(isMultiplayer && mpLocalDead) && !isCapturingSnapshot && aimPointerId != -1) drawWeaponScopeSight(canvas);
 
         for (Pickup pk : pickups) drawPickupItem(canvas, pk);
         if (groundPowerUp != null) {
@@ -2844,8 +4377,15 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 strokePaint.setColor(Color.parseColor("#FACC15")); strokePaint.setStrokeWidth(2.6f * dp);
                 canvas.drawCircle(e.x, e.y, e.radius * 1.45f, strokePaint);
             }
-            int eWeapon = getEnemyWeaponType(e.type);
-            drawHumanCharacter(canvas, e.x, e.y, e.radius, e.angle, false, e.type, eWeapon, e.walkPhase, e.recoilOffset, e.slashPhase, true, e.hairChain);
+            if (e.type == ENEMY_DWELLER) {
+                characterRenderer.drawDwellerCharacter(canvas, e.x, e.y, e.radius, e.angle,
+                        e.isFemale, e.dwellerState, e.dwellerTransform, e.dwellerWeapon,
+                        e.walkPhase, e.recoilOffset, e.slashPhase,
+                        isSpaceMode, isMoonlightMode, starPhase, e.hairChain, this::drawTopDownGun);
+            } else {
+                int eWeapon = getEnemyWeaponType(e.type);
+                drawHumanCharacter(canvas, e.x, e.y, e.radius, e.angle, false, e.type, eWeapon, e.walkPhase, e.recoilOffset, e.slashPhase, true, e.hairChain);
+            }
             if (e.freezeTicks > 0) {
                 paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#5522D3EE"));
                 canvas.drawCircle(e.x, e.y, e.radius * 1.18f, paint);
@@ -2869,6 +4409,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#66000000")); canvas.drawRect(bx, by, bx + bw, by + bh, paint);
             paint.setColor(isSpaceMode ? Color.parseColor("#C084FC") : Color.parseColor("#EF4444"));
             canvas.drawRect(bx, by, bx + bw * Math.max(0f, e.hp / e.maxHp), by + bh, paint);
+            if (e.type == ENEMY_DWELLER) {
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setTextSize((e.dwellerState == 2 ? 10.5f : 8.8f) * dp);
+                textPaint.setColor(e.dwellerState == 2 ? Color.parseColor("#FF4D5A") : Color.parseColor("#FDA4AF"));
+                canvas.drawText(e.dwellerState == 2 ? "DWELLER" : "Dweller", e.x, by - 4f * dp, textPaint);
+            }
         }
 
         for (ShadowSoldier s : shadowSoldiers) {
@@ -2879,33 +4425,77 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             canvas.drawCircle(autoAimPowerUpTarget.x, autoAimPowerUpTarget.y, autoAimPowerUpTarget.radius * 1.42f, strokePaint);
         }
 
-        boolean playerJetpackFiring = (Math.hypot(moveDX, moveDY) > 0.08f);
-        if (activePowerUpType == ThrivePowerUpPack.POWERUP_APPLE) {
-            // Ghostly semi-transparent player while invisible
-            float r4 = playerRadius * 4f;
-            int layer = canvas.saveLayerAlpha(playerX - r4, playerY - r4, playerX + r4, playerY + r4, 90);
-            drawHumanCharacter(canvas, playerX, playerY, playerRadius, playerAngle, true, -1, currentWeapon, playerWalkPhase, playerRecoilOffset, playerSlashPhase, playerJetpackFiring, playerHairChain);
-            canvas.restoreToCount(layer);
-            strokePaint.setColor(Color.parseColor("#88FDE047")); strokePaint.setStrokeWidth(2.0f * dp);
-            canvas.drawCircle(playerX, playerY, playerRadius * 1.35f, strokePaint);
-        } else {
-            drawHumanCharacter(canvas, playerX, playerY, playerRadius, playerAngle, true, -1, currentWeapon, playerWalkPhase, playerRecoilOffset, playerSlashPhase, playerJetpackFiring, playerHairChain);
-            if (activePowerUpType == ThrivePowerUpPack.POWERUP_CHERRY) {
-                paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#2A38BDF8"));
-                canvas.drawCircle(playerX, playerY, playerRadius * 1.55f, paint);
-                strokePaint.setColor(Color.parseColor("#FDE047")); strokePaint.setStrokeWidth(2.8f * dp);
-                canvas.drawCircle(playerX, playerY, playerRadius * 1.55f, strokePaint);
-            } else if (activePowerUpType == ThrivePowerUpPack.POWERUP_BANANA) {
-                strokePaint.setColor(Color.parseColor("#FACC15")); strokePaint.setStrokeWidth(2.2f * dp);
-                canvas.drawCircle(playerX, playerY, playerRadius * 1.40f, strokePaint);
+
+        if (isMultiplayer) {
+            for (int s = 0; s < 4; s++) {
+                if (s == myMpSlotId || !mpPlayers[s].connected) continue;
+                RemotePlayer rp = mpPlayers[s];
+                if (!rp.dead) {
+                    drawHumanCharacter(canvas, rp.x, rp.y, playerRadius, rp.angle, true, rp.female, -1, rp.weapon,
+                            rp.walkPhase, rp.recoilOffset, rp.slashPhase, true, rp.hairChain);
+                    float fbw = playerRadius * 2.5f, fbh = 4.8f * dp, fbx = rp.x - fbw / 2f;
+                    float fShieldY = rp.y - playerRadius - 24f * dp, fHpY = fShieldY + fbh + 3.0f * dp;
+                    paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#88000000"));
+                    canvas.drawRect(fbx, fShieldY, fbx + fbw, fShieldY + fbh, paint);
+                    canvas.drawRect(fbx, fHpY, fbx + fbw, fHpY + fbh, paint);
+                    paint.setColor(Color.parseColor("#29B6F6"));
+                    canvas.drawRect(fbx, fShieldY, fbx + fbw * Math.max(0f, Math.min(1f, rp.shield / maxShield)), fShieldY + fbh, paint);
+                    paint.setColor(Color.parseColor("#4CD964"));
+                    canvas.drawRect(fbx, fHpY, fbx + fbw * Math.max(0f, Math.min(1f, rp.hp / maxHP)), fHpY + fbh, paint);
+                    textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(9.5f * dp); textPaint.setColor(Color.parseColor("#7DD3FC"));
+                    canvas.drawText(rp.name, rp.x, fShieldY - 4f * dp, textPaint);
+                } else {
+                    int fSec = Math.max(1, (int) Math.ceil(Math.max(0L, rp.respawnUntilMs - System.currentTimeMillis()) / 1000.0));
+                    strokePaint.setColor(Color.parseColor("#FB7185")); strokePaint.setStrokeWidth(2.6f * dp);
+                    canvas.drawCircle(rp.x, rp.y, playerRadius * (1.1f + 0.12f * (float) Math.sin(starPhase * 4f)), strokePaint);
+                    textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(10f * dp); textPaint.setColor(Color.parseColor("#FDA4AF"));
+                    canvas.drawText(rp.name + " DOWN (" + fSec + "s)", rp.x, rp.y - playerRadius - 6f * dp, textPaint);
+                }
             }
         }
 
-        float barW = playerRadius * 2.6f, barH = 5.5f * dp, barX = playerX - barW / 2f, shieldY = playerY - playerRadius - 25f * dp, hpY = shieldY + barH + 3.5f * dp;
-        paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#77000000"));
-        canvas.drawRect(barX, shieldY, barX + barW, shieldY + barH, paint); canvas.drawRect(barX, hpY, barX + barW, hpY + barH, paint);
-        paint.setColor(Color.parseColor("#29B6F6")); canvas.drawRect(barX, shieldY, barX + barW * (playerShield / maxShield), shieldY + barH, paint);
-        paint.setColor(Color.parseColor("#4CD964")); canvas.drawRect(barX, hpY, barX + barW * (playerHP / maxHP), hpY + barH, paint);
+        boolean playerJetpackFiring = (Math.hypot(moveDX, moveDY) > 0.08f);
+        if (isMultiplayer && mpLocalDead) {
+            // Downed ring while waiting 5s to respawn
+            strokePaint.setColor(Color.parseColor("#EF4444")); strokePaint.setStrokeWidth(3.0f * dp);
+            canvas.drawCircle(playerX, playerY, playerRadius * (1.15f + 0.14f * (float) Math.sin(starPhase * 4.5f)), strokePaint);
+        } else {
+            if (activePowerUpType == ThrivePowerUpPack.POWERUP_APPLE) {
+                float r4 = playerRadius * 4f;
+                int layer = canvas.saveLayerAlpha(playerX - r4, playerY - r4, playerX + r4, playerY + r4, 90);
+                drawHumanCharacter(canvas, playerX, playerY, playerRadius, playerAngle, true, isPlayerFemale, -1, currentWeapon,
+                        playerWalkPhase, playerRecoilOffset, playerSlashPhase, playerJetpackFiring, playerHairChain);
+                canvas.restoreToCount(layer);
+                strokePaint.setColor(Color.parseColor("#88FDE047")); strokePaint.setStrokeWidth(2.0f * dp);
+                canvas.drawCircle(playerX, playerY, playerRadius * 1.35f, strokePaint);
+            } else {
+                drawHumanCharacter(canvas, playerX, playerY, playerRadius, playerAngle, true, isPlayerFemale, -1, currentWeapon,
+                        playerWalkPhase, playerRecoilOffset, playerSlashPhase, playerJetpackFiring, playerHairChain);
+                if (activePowerUpType == ThrivePowerUpPack.POWERUP_CHERRY) {
+                    paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#2A38BDF8"));
+                    canvas.drawCircle(playerX, playerY, playerRadius * 1.55f, paint);
+                    strokePaint.setColor(Color.parseColor("#FDE047")); strokePaint.setStrokeWidth(2.8f * dp);
+                    canvas.drawCircle(playerX, playerY, playerRadius * 1.55f, strokePaint);
+                } else if (activePowerUpType == ThrivePowerUpPack.POWERUP_BANANA) {
+                    strokePaint.setColor(Color.parseColor("#FACC15")); strokePaint.setStrokeWidth(2.2f * dp);
+                    canvas.drawCircle(playerX, playerY, playerRadius * 1.40f, strokePaint);
+                }
+            }
+            if (playerSyringePhase > 0f) {
+                characterRenderer.drawSyringeInjection(canvas, playerX, playerY, playerRadius, playerAngle,
+                        isPlayerFemale, playerSyringePhase, isSpaceMode, isMoonlightMode);
+            }
+
+            float barW = playerRadius * 2.6f, barH = 5.5f * dp, barX = playerX - barW / 2f, shieldY = playerY - playerRadius - 25f * dp, hpY = shieldY + barH + 3.5f * dp;
+            paint.setStyle(Paint.Style.FILL); paint.setColor(Color.parseColor("#77000000"));
+            canvas.drawRect(barX, shieldY, barX + barW, shieldY + barH, paint); canvas.drawRect(barX, hpY, barX + barW, hpY + barH, paint);
+            paint.setColor(Color.parseColor("#29B6F6")); canvas.drawRect(barX, shieldY, barX + barW * (playerShield / maxShield), shieldY + barH, paint);
+            paint.setColor(Color.parseColor("#4CD964")); canvas.drawRect(barX, hpY, barX + barW * (playerHP / maxHP), hpY + barH, paint);
+            if (isMultiplayer) {
+                textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(9.5f * dp); textPaint.setColor(Color.parseColor("#FDE047"));
+                canvas.drawText(myPlayerName, playerX, shieldY - 5f * dp, textPaint);
+            }
+        }
 
         if (isMoonlightMode) drawSpaceStarsOrFireflies(canvas, viewW, viewH);
 
@@ -2913,6 +4503,17 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         for (Particle p : particles) {
             paint.setColor(p.color); paint.setAlpha((int) (255f * ((float) p.life / p.maxLife)));
             canvas.drawCircle(p.x, p.y, p.radius, paint);
+        }
+        paint.setAlpha(255);
+        for (HealPlus hp : healPlusEffects) {
+            int a = (int) (255f * (hp.life / (float) hp.maxLife));
+            float arm = hp.size, thick = hp.size * 0.36f;
+            paint.setColor(Color.parseColor("#16A34A")); paint.setAlpha(a);
+            canvas.drawRoundRect(hp.x - arm - 0.8f * dp, hp.y - thick - 0.8f * dp, hp.x + arm + 0.8f * dp, hp.y + thick + 0.8f * dp, 1.5f * dp, 1.5f * dp, paint);
+            canvas.drawRoundRect(hp.x - thick - 0.8f * dp, hp.y - arm - 0.8f * dp, hp.x + thick + 0.8f * dp, hp.y + arm + 0.8f * dp, 1.5f * dp, 1.5f * dp, paint);
+            paint.setColor(Color.parseColor("#4ADE80")); paint.setAlpha(a);
+            canvas.drawRect(hp.x - arm, hp.y - thick, hp.x + arm, hp.y + thick, paint);
+            canvas.drawRect(hp.x - thick, hp.y - arm, hp.x + thick, hp.y + arm, paint);
         }
         paint.setAlpha(255);
 
@@ -2977,6 +4578,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         if (!isCapturingSnapshot) {
             drawLeftMinimap(canvas);
             drawRightSmartPillWeaponHud(canvas);
+
             if (activePowerUpType != -1) {
                 long remMs = Math.max(0L, activePowerUpEndTime - System.currentTimeMillis());
                 ThrivePowerUpPack.drawActivePowerUpHud(canvas, screenW, screenH, dp,
@@ -2985,6 +4587,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                         paint, strokePaint, textPaint, subTextPaint, tempPath, tempRect);
             }
             drawJoysticks(canvas);
+            if (isMultiplayer) drawMultiplayerRespawnHud(canvas);
         }
     }
 
@@ -3504,11 +5107,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                 float angleToEnemy = (float) Math.atan2(dy, dx);
                 float angleDiff = (float) Math.atan2(Math.sin(angleToEnemy - playerAngle), Math.cos(angleToEnemy - playerAngle));
                 if (Math.abs(angleDiff) <= 1.45f || dist <= playerRadius + e.radius + 22f * dp) {
-                    e.hp -= 115f;
                     createExplosion(e.x, e.y, Color.parseColor("#F43F5E"), 11);
                     floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "IAI CUT -115", Color.parseColor("#FB7185")));
-                    if (dist > 1f) { e.x += (dx / dist) * 18f * dp; e.y += (dy / dist) * 18f * dp; resolveEntityObstacleCollisions(false, e); }
-                    if (e.hp <= 0) handleEnemyDefeated(i, e);
+                    if (!isMultiplayer || isMpHost) {
+                        if (dist > 1f) { e.x += (dx / dist) * 18f * dp; e.y += (dy / dist) * 18f * dp; resolveEntityObstacleCollisions(false, e); }
+                    }
+                    applyOrReportPlayerHit(i, e, 115f, 0);
                 }
             }
         }
@@ -3540,8 +5144,16 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                                     boolean isPlayer, int enemyType, int weaponType,
                                     float walkPhase, float recoilOffset, float slashPhase,
                                     boolean jetpackActive, ThriveCharacterRenderer.HairPhysicsChain hairChain) {
+        drawHumanCharacter(canvas, cx, cy, r, angleRad, isPlayer, isPlayerFemale, enemyType, weaponType,
+                walkPhase, recoilOffset, slashPhase, jetpackActive, hairChain);
+    }
+
+    private void drawHumanCharacter(Canvas canvas, float cx, float cy, float r, float angleRad,
+                                    boolean isPlayer, boolean femaleFlag, int enemyType, int weaponType,
+                                    float walkPhase, float recoilOffset, float slashPhase,
+                                    boolean jetpackActive, ThriveCharacterRenderer.HairPhysicsChain hairChain) {
         characterRenderer.drawCharacter(canvas, cx, cy, r, angleRad,
-                isPlayer, isPlayerFemale, enemyType, weaponType,
+                isPlayer, femaleFlag, enemyType, weaponType,
                 walkPhase, recoilOffset, slashPhase,
                 jetpackActive, isSpaceMode, isMoonlightMode,
                 starPhase, hairChain, this::drawTopDownGun);
@@ -3622,12 +5234,28 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         for (Pickup pk : pickups) if (pk.kind >= 2) canvas.drawCircle(mapCX + pk.x * scale, mapCY + pk.y * scale, 2.6f * dp, paint);
 
         for (Enemy e : enemies) {
-            paint.setColor(e.type == ENEMY_KNIFE_RUSHER ? Color.parseColor("#FB923C") : (e.type == ENEMY_BOMBER ? Color.parseColor("#FF2A85") : Color.parseColor("#EF4444")));
-            canvas.drawCircle(mapCX + e.x * scale, mapCY + e.y * scale, 3.0f * dp, paint);
+            if (e.type == ENEMY_DWELLER) {
+                float dxm = mapCX + e.x * scale, dym = mapCY + e.y * scale;
+                strokePaint.setColor(Color.parseColor("#FF2A3C")); strokePaint.setStrokeWidth(1.8f * dp);
+                canvas.drawCircle(dxm, dym, (e.dwellerState == 2 ? 6.0f : 4.6f) * dp, strokePaint);
+                paint.setColor(Color.parseColor("#FF2A3C"));
+                canvas.drawCircle(dxm, dym, (e.dwellerState == 2 ? 3.8f : 3.0f) * dp, paint);
+            } else {
+                paint.setColor(e.type == ENEMY_KNIFE_RUSHER ? Color.parseColor("#FB923C") : (e.type == ENEMY_BOMBER ? Color.parseColor("#FF2A85") : Color.parseColor("#EF4444")));
+                canvas.drawCircle(mapCX + e.x * scale, mapCY + e.y * scale, 3.0f * dp, paint);
+            }
         }
         float px = mapCX + playerX * scale, py = mapCY + playerY * scale;
         strokePaint.setColor(Color.parseColor("#38BDF8")); strokePaint.setStrokeWidth(2f * dp);
         canvas.drawLine(px, py, px + (float) Math.cos(playerAngle) * 8f * dp, py + (float) Math.sin(playerAngle) * 8f * dp, strokePaint);
+        if (isMultiplayer) {
+            paint.setColor(Color.parseColor("#38BDF8"));
+            for (int s = 0; s < 4; s++) {
+                if (s != myMpSlotId && mpPlayers[s].connected && !mpPlayers[s].dead) {
+                    canvas.drawCircle(mapCX + mpPlayers[s].x * scale, mapCY + mpPlayers[s].y * scale, 3.6f * dp, paint);
+                }
+            }
+        }
         paint.setColor(Color.WHITE); canvas.drawCircle(px, py, 3.8f * dp, paint);
     }
 
@@ -3676,7 +5304,22 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             float kTextX = kBoxLeft + knifeBoxSize + textMarginStart;
             textPaint.setColor(hudTitleColor); canvas.drawText(kTitle, kTextX, knifePillTop + 20.5f * dp, textPaint);
             subTextPaint.setColor(knifeActive ? Color.parseColor("#34C759") : hudSubTextColor); canvas.drawText(kSub, kTextX, knifePillTop + 34.5f * dp, subTextPaint);
+
+            // Health Kit & Shield Storage Buttons right below Quick Knife (flat, theme-matched: Light / Dark / AMOLED)
+            float itemRowTop = knifePillTop + knifePillH + 8f * dp;
+            float itemBtnH = 42f * dp, itemBtnW = 76f * dp, itemGap = 8f * dp;
+            float shieldLeft = rightEdge - itemBtnW;
+            float medkitLeft = shieldLeft - itemGap - itemBtnW;
+            rightMedkitBtnRect.set(medkitLeft, itemRowTop, medkitLeft + itemBtnW, itemRowTop + itemBtnH);
+            rightShieldBtnRect.set(shieldLeft, itemRowTop, rightEdge, itemRowTop + itemBtnH);
+
+            drawConsumableHudButton(canvas, rightMedkitBtnRect, true, storedHealthKits,
+                    playerHP < maxHP, playerHP < maxHP * 0.30f);
+            drawConsumableHudButton(canvas, rightShieldBtnRect, false, storedShields,
+                    playerShield < maxShield, false);
         } else {
+            rightMedkitBtnRect.setEmpty();
+            rightShieldBtnRect.setEmpty();
             drawWeaponIconPicker(canvas, rightEdge, topY + pillH + 8f * dp);
         }
 
@@ -3715,6 +5358,93 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             textPaint.setTypeface(oldTf);
             textPaint.setStyle(Paint.Style.FILL);
         }
+        if (System.currentTimeMillis() < dwellerWarningUntil && !dwellerWarningText.isEmpty()) {
+            float pulse = 0.72f + 0.28f * (float) Math.sin(starPhase * 8.0f);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTextSize(13.5f * dp);
+            float bw = textPaint.measureText(dwellerWarningText) + 34f * dp;
+            float bh = 34f * dp;
+            float left = (screenW - bw) / 2f;
+            float top = (System.currentTimeMillis() < streakBannerUntil) ? (96f * dp) : (68f * dp);
+            tempRect.set(left, top, left + bw, top + bh);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.argb((int) (225 * pulse), 127, 29, 29));
+            canvas.drawRoundRect(tempRect, 16f * dp, 16f * dp, paint);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(2.0f * dp);
+            strokePaint.setColor(Color.parseColor("#FF4D5A"));
+            canvas.drawRoundRect(tempRect, 16f * dp, 16f * dp, strokePaint);
+            textPaint.setColor(Color.WHITE);
+            canvas.drawText(dwellerWarningText, screenW / 2f, top + 22f * dp, textPaint);
+        }
+    }
+
+    private void drawConsumableHudButton(Canvas canvas, RectF btnRect, boolean isHealthKit,
+                                         int count, boolean canUseNow, boolean urgentLowHp) {
+        int btnAlpha = (count > 0) ? 255 : 135;
+        float radius = btnRect.height() / 2f;
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(hudPillBgColor);
+        paint.setAlpha(btnAlpha);
+        canvas.drawRoundRect(btnRect, radius, radius, paint);
+        paint.setAlpha(255);
+
+        // Subtle accent border when usable (pulses softly when HP < 30% to alert the player)
+        if (count > 0 && canUseNow) {
+            int accent = isHealthKit
+                    ? (urgentLowHp ? Color.parseColor("#EF4444") : Color.parseColor("#22C55E"))
+                    : Color.parseColor("#38BDF8");
+            float pulse = urgentLowHp ? (0.55f + 0.45f * (float) Math.sin(starPhase * 6.5f)) : 0.85f;
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setColor(accent);
+            strokePaint.setAlpha((int) (255 * pulse));
+            strokePaint.setStrokeWidth((urgentLowHp ? 2.0f : 1.35f) * dp);
+            canvas.drawRoundRect(btnRect, radius, radius, strokePaint);
+            strokePaint.setAlpha(255);
+        }
+
+        // Inner rounded-square icon box matching Eagle Gun & Quick Knife pills
+        float pad = 5f * dp;
+        float boxSz = btnRect.height() - pad * 2f;
+        float boxLeft = btnRect.left + pad, boxTop = btnRect.top + pad;
+        tempRect.set(boxLeft, boxTop, boxLeft + boxSz, boxTop + boxSz);
+        paint.setColor(hudBoxBgColor);
+        paint.setAlpha(btnAlpha);
+        canvas.drawRoundRect(tempRect, 11f * dp, 11f * dp, paint);
+
+        float icx = boxLeft + boxSz / 2f, icy = boxTop + boxSz / 2f;
+        if (isHealthKit) {
+            // Crisp Medical Plus Icon
+            float arm = 7.2f * dp, thick = 2.6f * dp;
+            paint.setColor(count > 0 ? Color.parseColor("#EF4444") : hudSubTextColor);
+            paint.setAlpha(btnAlpha);
+            canvas.drawRoundRect(icx - arm, icy - thick, icx + arm, icy + thick, 1.5f * dp, 1.5f * dp, paint);
+            canvas.drawRoundRect(icx - thick, icy - arm, icx + thick, icy + arm, 1.5f * dp, 1.5f * dp, paint);
+        } else {
+            // Crisp Shield Icon
+            float sr = 7.5f * dp;
+            tempPath.reset();
+            tempPath.moveTo(icx - sr, icy - sr * 0.78f);
+            tempPath.lineTo(icx + sr, icy - sr * 0.78f);
+            tempPath.lineTo(icx + sr, icy + sr * 0.08f);
+            tempPath.quadTo(icx + sr, icy + sr * 0.72f, icx, icy + sr * 1.12f);
+            tempPath.quadTo(icx - sr, icy + sr * 0.72f, icx - sr, icy + sr * 0.08f);
+            tempPath.close();
+            paint.setColor(count > 0 ? Color.parseColor("#0284C7") : hudSubTextColor);
+            paint.setAlpha(btnAlpha);
+            canvas.drawPath(tempPath, paint);
+        }
+
+        // Count text on the right half of the button
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(14.5f * dp);
+        textPaint.setColor(count > 0 ? hudTitleColor : hudSubTextColor);
+        textPaint.setAlpha(btnAlpha);
+        float countX = boxLeft + boxSz + (btnRect.right - (boxLeft + boxSz)) * 0.46f;
+        canvas.drawText(String.valueOf(count), countX, btnRect.centerY() + 5.2f * dp, textPaint);
+        textPaint.setAlpha(255);
+        paint.setAlpha(255);
     }
 
     private void drawWeaponIconPicker(Canvas canvas, float rightEdge, float panelTop) {
@@ -3842,6 +5572,39 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         }
     }
 
+    private void drawMultiplayerRespawnHud(Canvas canvas) {
+        long now = System.currentTimeMillis();
+        RemotePlayer downedPeer = null;
+        for (int s = 0; s < 4; s++) {
+            if (s != myMpSlotId && mpPlayers[s].connected && mpPlayers[s].dead) { downedPeer = mpPlayers[s]; break; }
+        }
+        if (!mpLocalDead && downedPeer == null) return;
+
+        String mainText, subText; int accentCol;
+        if (mpLocalDead) {
+            int sec = Math.max(1, (int) Math.ceil(Math.max(0L, mpRespawnUntilMs - now) / 1000.0));
+            mainText = "ELIMINATED  •  RESPAWNING IN " + sec + "s";
+            subText = "Match ends if entire squad goes down";
+            accentCol = Color.parseColor("#EF4444");
+        } else {
+            int sec = Math.max(1, (int) Math.ceil(Math.max(0L, downedPeer.respawnUntilMs - now) / 1000.0));
+            mainText = downedPeer.name + " DOWN (" + sec + "s)  •  STAY ALIVE!";
+            subText = "Hold on until your squadmate respawns";
+            accentCol = Color.parseColor("#F59E0B");
+        }
+        textPaint.setTextAlign(Paint.Align.CENTER); textPaint.setTextSize(14f * dp);
+        subTextPaint.setTextAlign(Paint.Align.CENTER); subTextPaint.setTextSize(10.5f * dp);
+        float w = Math.max(textPaint.measureText(mainText), subTextPaint.measureText(subText)) + 36f * dp, h = 48f * dp;
+        float left = (screenW - w) / 2f, top = mpLocalDead ? (screenH * 0.42f) : (72f * dp);
+        paint.setStyle(Paint.Style.FILL); paint.setColor(hudPillBgColor);
+        tempRect.set(left, top, left + w, top + h); canvas.drawRoundRect(tempRect, 20f * dp, 20f * dp, paint);
+        strokePaint.setStyle(Paint.Style.STROKE); strokePaint.setStrokeWidth(1.8f * dp); strokePaint.setColor(accentCol);
+        canvas.drawRoundRect(tempRect, 20f * dp, 20f * dp, strokePaint);
+        textPaint.setColor(accentCol); canvas.drawText(mainText, screenW / 2f, top + 21f * dp, textPaint);
+        subTextPaint.setColor(hudSubTextColor); canvas.drawText(subText, screenW / 2f, top + 38f * dp, subTextPaint);
+        subTextPaint.setTextAlign(Paint.Align.LEFT);
+    }
+
     private static class MeadowGlade {
         float x, y, radius; boolean isStone, lighterTone;
         MeadowGlade(float x, float y, float r, boolean s, boolean l) { this.x = x; this.y = y; this.radius = r; this.isStone = s; this.lighterTone = l; }
@@ -3866,7 +5629,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         Star(float x, float y, float r, int c, float p) { this.x = x; this.y = y; this.radius = r; this.color = c; this.phase = p; }
     }
     private static class Bullet {
-        float x, y, dx, dy, radius, damage; boolean fromPlayer; int weaponType, life, bouncesLeft = 0; String sourceCause;
+        float x, y, dx, dy, radius, damage; boolean fromPlayer; int weaponType, life, bouncesLeft = 0, ownerId = 0; String sourceCause;
         List<Enemy> piercedEnemies = null;
         Bullet(float x, float y, float dx, float dy, float r, float dmg, boolean fp, int wt, int l, String cause) {
             this.x = x; this.y = y; this.dx = dx; this.dy = dy; this.radius = r; this.damage = dmg; this.fromPlayer = fp; this.weaponType = wt; this.life = l; this.sourceCause = cause;
@@ -3895,11 +5658,19 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         int aiRole;
         float preferredAngleOffset, preferredRangeJitter, dodgeVX = 0f, dodgeVY = 0f, burstSprintMult = 1.0f;
         long nextDecisionTime = 0L, dodgeCooldownUntil = 0L;
-        int dodgeTicks = 0;
+        int dodgeTicks = 0, netId = 0;
+        int targetSlotId = 0;
+        float netTargetX, netTargetY, netTargetAngle = 0f, netVX = 0f, netVY = 0f;
+        long lastNetUpdateMs = 0L;
         ThriveCharacterRenderer.HairPhysicsChain hairChain = null;
+        boolean isFemale = false;
+        int dwellerState = 0; // 0 = cute red hoodie, 1 = transforming, 2 = 2x horned demon
+        int dwellerWeapon = WEAPON_EAGLE;
+        float dwellerTransform = 0f, dwellerBaseRadius = 0f;
 
         Enemy(float x, float y, float r, float hp, float spd, int t) {
-            this.x = x; this.y = y; this.radius = r; this.hp = hp; this.maxHp = hp; this.speed = spd; this.type = t;
+            this.x = x; this.y = y; this.netTargetX = x; this.netTargetY = y;
+            this.radius = r; this.hp = hp; this.maxHp = hp; this.speed = spd; this.type = t;
             this.preferredRangeJitter = (float) ((Math.random() - 0.5) * 90.0);
             this.preferredAngleOffset = (float) ((Math.random() < 0.5 ? 1.0 : -1.0) * (0.60 + Math.random() * 1.45));
             this.nextDecisionTime = System.currentTimeMillis() + 900L + (long) (Math.random() * 1800L);
@@ -3953,5 +5724,12 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         float x, y, angle, walkPhase = 0f, slashPhase = 0f;
         long lastAttackTime = 0L;
         ShadowSoldier(float x, float y, float angle) { this.x = x; this.y = y; this.angle = angle; }
+    }
+    private static class HealPlus {
+        float x, y, dx, dy, size;
+        int life, maxLife;
+        HealPlus(float x, float y, float dx, float dy, float size, int life) {
+            this.x = x; this.y = y; this.dx = dx; this.dy = dy; this.size = size; this.life = life; this.maxLife = life;
+        }
     }
 }

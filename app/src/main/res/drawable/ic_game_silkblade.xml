@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Rounded square background -->
+    <path
+        android:fillColor="#16382B"
+        android:pathData="M14,0 L50,0 C57.7,0 64,6.3 64,14 L64,50 C64,57.7 57.7,64 50,64 L14,64 C6.3,64 0,57.7 0,50 L0,14 C0,6.3 6.3,0 14,0 Z" />
+    <!-- Diagonal needle -->
+    <path
+        android:fillColor="#E5ECF0"
+        android:pathData="M14,48 L49,13 L52,16 L17,51 Z" />
+    <!-- Crimson cloak -->
+    <path
+        android:fillColor="#C93044"
+        android:pathData="M24,36 L40,36 L46,54 L18,54 Z" />
+    <!-- White twin-horned mask -->
+    <path
+        android:fillColor="#F6F7F4"
+        android:pathData="M32,38 C40,38 43,27 41,14 L34,24 L30,24 L23,14 C21,27 24,38 32,38 Z" />
+    <!-- Mask eyes -->
+    <path
+        android:fillColor="#14161A"
+        android:pathData="M27,29 m-2.2,0 a2.2,2.8 0 1,0 4.4,0 a2.2,2.8 0 1,0 -4.4,0" />
+    <path
+        android:fillColor="#14161A"
+        android:pathData="M37,29 m-2.2,0 a2.2,2.8 0 1,0 4.4,0 a2.2,2.8 0 1,0 -4.4,0" />
+</vector>

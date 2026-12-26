@@ -4,6 +4,11 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.Toast;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
@@ -70,6 +75,19 @@ public class ThriveActivity extends AppCompatActivity {
     private PauseTileHolder tileVib, tileMusic, tileEnemySfx, tilePlayground, tileCharacter;
     private LinearLayout scoreContainer, btnPause;
     private RelativeLayout pauseOverlay, gameOverOverlay, difficultyOverlay, openingOverlay;
+    private ThriveLobby thriveLobby;
+    private RelativeLayout mpResultOverlay;
+    private ThriveP2PManager p2pManager;
+    private boolean mpRoleIsHost = true, isMultiplayerSession = false;
+    private int myMpSlotId = 0, mpSelectedMinutes = 2, mpSelectedDiff = 1;
+    private String localPlayerName = "Player";
+    private final ThriveLobby.SlotMember[] lobbySquad = {
+            new ThriveLobby.SlotMember(), new ThriveLobby.SlotMember(),
+            new ThriveLobby.SlotMember(), new ThriveLobby.SlotMember()
+    };
+    private TextView tvMpResultTitle, tvMpResultScores, btnMpResultReturn;
+    private int savedTextColor = Color.WHITE, savedSubTextColor = Color.LTGRAY;
+    private ValueAnimator pausePillWidthAnim;
     private ValueAnimator openingAnimator;
     private final Object openingAudioLock = new Object();
     private volatile AudioTrack openingTuneTrack;
@@ -122,6 +140,7 @@ public class ThriveActivity extends AppCompatActivity {
         isMusicEnabled = prefs.getBoolean("thrive_music_enabled", true);
         isEnemySoundEnabled = prefs.getBoolean("thrive_enemy_sound_enabled", false);
         isPlayerFemale = prefs.getBoolean("thrive_player_female", false);
+        localPlayerName = prefs.getString("thrive_player_name", "Player");
 
         int legacyHigh = prefs.getInt("thrive_high_score", 0);
         bestEasy = prefs.getInt("thrive_best_easy", 0);
@@ -170,6 +189,10 @@ public class ThriveActivity extends AppCompatActivity {
         getWindow().setBackgroundDrawable(new ColorDrawable(bgColor));
         if (root != null) root.setBackgroundColor(bgColor);
         if (tvTapToStart != null) { tvTapToStart.setText(TAP_TO_FLIGHT_TEXT); tvTapToStart.setTextColor(textColor); }
+        savedTextColor = textColor;
+        savedSubTextColor = subTextColor;
+        tvScore.setSingleLine(true);
+        tvBestScore.setSingleLine(true);
         tvScore.setTextColor(textColor);
         tvBestScore.setTextColor(subTextColor);
         tvBestScore.setText("Best: " + highScore);
@@ -380,7 +403,9 @@ public class ThriveActivity extends AppCompatActivity {
                 @Override
                 public void onScoreUpdated(int score) {
                     currentScore = score;
-                    tvScore.setText("Score: " + score);
+                    if (!isMultiplayerSession) {
+                        tvScore.setText("Score: " + score);
+                    }
                 }
 
                 @Override
@@ -420,6 +445,7 @@ public class ThriveActivity extends AppCompatActivity {
 
                 @Override
                 public void onGameStarted() {
+                    if (isMultiplayerSession) return;
                     if (tvTapToStart != null && tvTapToStart.getVisibility() == View.VISIBLE) {
                         final int startWidth = btnPause.getWidth();
                         tvTapToStart.setVisibility(View.GONE); scoreContainer.setVisibility(View.VISIBLE);
@@ -487,15 +513,22 @@ public class ThriveActivity extends AppCompatActivity {
         if (!(root instanceof ViewGroup)) return;
 
         int tileBg, colEasy, colMed, colDiff;
+        int mpFill, mpStroke, mpText, exitFill, exitStroke, exitText;
         if (themeState == 0) {
             tileBg = Color.parseColor("#E2ECE0");
             colEasy = Color.parseColor("#16A34A"); colMed = Color.parseColor("#0284C7"); colDiff = Color.parseColor("#DC2626");
+            mpFill = Color.parseColor("#0284C7"); mpStroke = Color.parseColor("#0369A1"); mpText = Color.WHITE;
+            exitFill = Color.parseColor("#FDE8E8"); exitStroke = Color.parseColor("#FCA5A5"); exitText = Color.parseColor("#B91C1C");
         } else if (themeState == 1) {
             tileBg = Color.parseColor("#183258");
             colEasy = Color.parseColor("#34D399"); colMed = Color.parseColor("#38BDF8"); colDiff = Color.parseColor("#FB7185");
+            mpFill = Color.parseColor("#0284C7"); mpStroke = Color.parseColor("#38BDF8"); mpText = Color.WHITE;
+            exitFill = Color.parseColor("#2B1626"); exitStroke = Color.parseColor("#FB7185"); exitText = Color.parseColor("#FDA4AF");
         } else {
             tileBg = Color.parseColor("#121624");
             colEasy = Color.parseColor("#4ADE80"); colMed = Color.parseColor("#38BDF8"); colDiff = Color.parseColor("#F43F5E");
+            mpFill = Color.parseColor("#38BDF8"); mpStroke = Color.parseColor("#7DD3FC"); mpText = Color.parseColor("#041322");
+            exitFill = Color.parseColor("#1E1016"); exitStroke = Color.parseColor("#F43F5E"); exitText = Color.parseColor("#FB7185");
         }
 
         difficultyOverlay = new RelativeLayout(this);
@@ -506,7 +539,8 @@ public class ThriveActivity extends AppCompatActivity {
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int landW = Math.max(dm.widthPixels, dm.heightPixels);
-        int cardW = Math.min((int) (landW * 0.86f), (int) (600 * dp));
+        int cardW = Math.min((int) (landW * 0.86f), (int) (620 * dp));
+        int gap = (int) (10 * dp);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -516,8 +550,8 @@ public class ThriveActivity extends AppCompatActivity {
         cardBg.setCornerRadius(28f * dp);
         cardBg.setStroke((int) (1.8f * dp), cardStrokeColor);
         card.setBackground(cardBg);
-        int pad = (int) (18 * dp);
-        card.setPadding(pad, (int) (16 * dp), pad, (int) (16 * dp));
+        int padH = (int) (20 * dp), padV = (int) (18 * dp);
+        card.setPadding(padH, padV, padH, padV);
 
         RelativeLayout.LayoutParams cardLp = new RelativeLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.addRule(RelativeLayout.CENTER_IN_PARENT);
@@ -525,7 +559,8 @@ public class ThriveActivity extends AppCompatActivity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText("SELECT DIFFICULTY");
-        tvTitle.setTextSize(19f);
+        tvTitle.setTextSize(19.5f);
+        tvTitle.setLetterSpacing(0.05f);
         tvTitle.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         tvTitle.setTextColor(textColor);
         tvTitle.setGravity(Gravity.CENTER);
@@ -542,39 +577,116 @@ public class ThriveActivity extends AppCompatActivity {
         tvSub.setLayoutParams(subLp);
         card.addView(tvSub);
 
+        // ROW 1: 3 Equal-Size Difficulty Cards
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (108 * dp)));
 
         tvDiffBestEasy = new TextView(this);
         tvDiffBestMed = new TextView(this);
         tvDiffBestDiff = new TextView(this);
 
-        row.addView(createDifficultyOptionCard(0, "EASY", "Relaxed Pace\nLower Enemy HP", colEasy, tileBg, textColor, subTextColor, tvDiffBestEasy, dp, true));
-        row.addView(createDifficultyOptionCard(1, "MEDIUM", "Balanced Combat\nTactical Fight", colMed, tileBg, textColor, subTextColor, tvDiffBestMed, dp, true));
-        row.addView(createDifficultyOptionCard(2, "DIFFICULT", "Fast Enemies\nRuthless Fight", colDiff, tileBg, textColor, subTextColor, tvDiffBestDiff, dp, false));
+        row.addView(createDifficultyOptionCard(0, "EASY", "Relaxed Pace\nLower Enemy HP", colEasy, tileBg, textColor, subTextColor, tvDiffBestEasy, dp, gap));
+        row.addView(createDifficultyOptionCard(1, "MEDIUM", "Balanced Combat\nTactical Fight", colMed, tileBg, textColor, subTextColor, tvDiffBestMed, dp, gap));
+        row.addView(createDifficultyOptionCard(2, "DIFFICULT", "Fast Enemies\nRuthless Fight", colDiff, tileBg, textColor, subTextColor, tvDiffBestDiff, dp, 0));
         card.addView(row);
 
+        // ROW 2: Full-Width Uniform Action Buttons (Identical 50/50 Size & Matching Style)
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (48 * dp));
+        brLp.topMargin = (int) (12 * dp);
+        bottomRow.setLayoutParams(brLp);
+
+        TextView btnMp = new TextView(this);
+        btnMp.setText("MULTIPLAYER");
+        btnMp.setTextSize(14f);
+        btnMp.setLetterSpacing(0.05f);
+        btnMp.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        btnMp.setTextColor(mpText);
+        btnMp.setGravity(Gravity.CENTER);
+        btnMp.setSingleLine(true);
+        GradientDrawable mpBg = new GradientDrawable();
+        mpBg.setColor(mpFill);
+        mpBg.setCornerRadius(18f * dp);
+        mpBg.setStroke((int) (1.6f * dp), mpStroke);
+        btnMp.setBackground(mpBg);
+        LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        mpLp.rightMargin = gap;
+        btnMp.setLayoutParams(mpLp);
+        btnMp.setOnClickListener(v -> openMultiplayerLobby(root, dp, cardColor, cardStrokeColor, textColor, subTextColor, quitBtnColor, colMed));
+        bottomRow.addView(btnMp);
+
         TextView btnExit = new TextView(this);
-        btnExit.setText("Exit");
-        btnExit.setTextSize(13f);
+        btnExit.setText("EXIT GAME");
+        btnExit.setTextSize(14f);
+        btnExit.setLetterSpacing(0.05f);
         btnExit.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        btnExit.setTextColor(textColor);
+        btnExit.setTextColor(exitText);
         btnExit.setGravity(Gravity.CENTER);
+        btnExit.setSingleLine(true);
         GradientDrawable exitBg = new GradientDrawable();
-        exitBg.setColor(quitBtnColor);
-        exitBg.setCornerRadius(100f * dp);
+        exitBg.setColor(exitFill);
+        exitBg.setCornerRadius(18f * dp);
+        exitBg.setStroke((int) (1.6f * dp), exitStroke);
         btnExit.setBackground(exitBg);
-        btnExit.setPadding((int) (26 * dp), (int) (7 * dp), (int) (26 * dp), (int) (7 * dp));
-        LinearLayout.LayoutParams exitLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        exitLp.topMargin = (int) (14 * dp);
-        btnExit.setLayoutParams(exitLp);
+        btnExit.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         btnExit.setOnClickListener(v -> finish());
-        card.addView(btnExit);
+        bottomRow.addView(btnExit);
+
+        card.addView(bottomRow);
 
         refreshDifficultyOverlayBests();
         difficultyOverlay.addView(card);
         ((ViewGroup) root).addView(difficultyOverlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private LinearLayout createDifficultyOptionCard(int diff, String title, String desc, int accentColor,
+                                                    int tileBg, int textColor, int subTextColor,
+                                                    TextView bestView, float dp, int rightMarginPx) {
+        LinearLayout opt = new LinearLayout(this);
+        opt.setOrientation(LinearLayout.VERTICAL);
+        opt.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(tileBg);
+        bg.setCornerRadius(18f * dp);
+        bg.setStroke((int) (1.8f * dp), accentColor);
+        opt.setBackground(bg);
+        int pad = (int) (10 * dp);
+        opt.setPadding(pad, (int) (10 * dp), pad, (int) (10 * dp));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        if (rightMarginPx > 0) lp.rightMargin = rightMarginPx;
+        opt.setLayoutParams(lp);
+
+        TextView tvName = new TextView(this);
+        tvName.setText(title);
+        tvName.setTextSize(15f);
+        tvName.setLetterSpacing(0.04f);
+        tvName.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        tvName.setTextColor(accentColor);
+        tvName.setGravity(Gravity.CENTER);
+        opt.addView(tvName);
+
+        TextView tvDesc = new TextView(this);
+        tvDesc.setText(desc);
+        tvDesc.setTextSize(11f);
+        tvDesc.setTextColor(subTextColor);
+        tvDesc.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = (int) (5 * dp);
+        dLp.bottomMargin = (int) (8 * dp);
+        tvDesc.setLayoutParams(dLp);
+        opt.addView(tvDesc);
+
+        bestView.setTextSize(12.5f);
+        bestView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        bestView.setTextColor(textColor);
+        bestView.setGravity(Gravity.CENTER);
+        opt.addView(bestView);
+
+        opt.setOnClickListener(v -> selectDifficultyAndStart(diff));
+        return opt;
     }
 
     private LinearLayout createDifficultyOptionCard(int diff, String title, String desc, int accentColor,
@@ -637,14 +749,21 @@ public class ThriveActivity extends AppCompatActivity {
         prefs.edit().putInt("thrive_difficulty", currentDifficulty).apply();
         highScore = getBestForDifficulty(lockedRunDifficulty);
 
-        if (tvScore != null) tvScore.setText("Score: 0");
-        if (tvBestScore != null) tvBestScore.setText("Best: " + highScore);
+        isMultiplayerSession = false;
+        if (pausePillWidthAnim != null) { pausePillWidthAnim.cancel(); pausePillWidthAnim = null; }
+        if (btnPause != null) {
+            ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+            if (lp != null) { lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp); }
+        }
+        if (tvScore != null) { tvScore.setTextColor(savedTextColor); tvScore.setText("Score: 0"); }
+        if (tvBestScore != null) { tvBestScore.setTextColor(savedSubTextColor); tvBestScore.setText("Best: " + highScore); }
         if (scoreContainer != null) scoreContainer.setVisibility(View.GONE);
         if (tvTapToStart != null) { tvTapToStart.setText(TAP_TO_FLIGHT_TEXT); tvTapToStart.setVisibility(View.VISIBLE); }
         if (tvNewHighScoreBanner != null) tvNewHighScoreBanner.setVisibility(View.GONE);
         if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_PAUSE, pauseIconColor);
 
         if (gameEngine != null) {
+            gameEngine.disableMultiplayerMode();
             gameEngine.setDifficulty(lockedRunDifficulty);
             gameEngine.resetGame();
         }
@@ -652,6 +771,469 @@ public class ThriveActivity extends AppCompatActivity {
         hideOverlaySmoothly(difficultyOverlay);
         fadeInHudSmoothly(btnPause);
         hideSystemBars();
+    }
+
+    // =========================================================================
+    // PERSISTENT 4-PLAYER SQUAD LOBBY (THRIVELOBBY) + MATCH RESULTS CONTROLLER
+    // =========================================================================
+    private void openMultiplayerLobby(View root, float dp, int cardColor, int cardStrokeColor,
+                                      int textColor, int subTextColor, int quitBtnColor, int accentColor) {
+        if (!(root instanceof ViewGroup)) return;
+        hideOverlaySmoothly(difficultyOverlay);
+
+        if (thriveLobby == null) {
+            thriveLobby = new ThriveLobby(this, themeState, new ThriveLobby.LobbyCallback() {
+                @Override public void onRoleChanged(boolean asHost) { initLobbyNetwork(asHost); }
+                @Override public void onInviteFriendToSlot(int slotId, String friendCode) {
+                    if (p2pManager != null) p2pManager.connectToPeerInSlot(slotId, friendCode);
+                }
+                @Override public void onJoinHostCode(String hostCode) {
+                    if (p2pManager != null) p2pManager.connectToPeerInSlot(0, hostCode);
+                }
+                @Override public void onKickSlot(int slotId) {
+                    if (!mpRoleIsHost || slotId < 1 || slotId > 3) return;
+                    if (p2pManager != null) p2pManager.disconnectPeer(slotId);
+                    lobbySquad[slotId].occupied = false; lobbySquad[slotId].ready = false;
+                    syncLobbyUIAndBroadcastRoster();
+                }
+                @Override public void onLocalNameChanged(String newName) {
+                    localPlayerName = newName;
+                    prefs.edit().putString("thrive_player_name", localPlayerName).apply();
+                    lobbySquad[myMpSlotId].name = localPlayerName;
+                    if (mpRoleIsHost) syncLobbyUIAndBroadcastRoster(); else sendClientProfileToHost();
+                }
+                @Override public void onLocalGenderToggled(boolean newFemale) {
+                    isPlayerFemale = newFemale;
+                    prefs.edit().putBoolean("thrive_player_female", isPlayerFemale).apply();
+                    if (gameEngine != null) gameEngine.setPlayerFemale(isPlayerFemale);
+                    lobbySquad[myMpSlotId].female = isPlayerFemale;
+                    if (mpRoleIsHost) syncLobbyUIAndBroadcastRoster(); else sendClientProfileToHost();
+                }
+                @Override public void onLocalReadyToggled(boolean newReady) {
+                    lobbySquad[myMpSlotId].ready = newReady;
+                    if (!mpRoleIsHost) sendClientProfileToHost();
+                }
+                @Override public void onMatchSettingsChanged(int minutes, int difficulty, int pgTheme) {
+                    mpSelectedMinutes = minutes; mpSelectedDiff = difficulty; playgroundTheme = pgTheme;
+                    prefs.edit().putInt("thrive_playground_theme", playgroundTheme).apply();
+                    if (gameEngine != null) gameEngine.setPlaygroundTheme(playgroundTheme);
+                    if (mpRoleIsHost) syncLobbyUIAndBroadcastRoster();
+                }
+                @Override public void onHostStartMatch() { startSquadMatchAsHost(); }
+                @Override public void onLeaveLobby() { leaveMultiplayerCompletely(); }
+            });
+            thriveLobby.setElevation(28f * dp);
+            thriveLobby.setVisibility(View.GONE);
+            ((ViewGroup) root).addView(thriveLobby, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            buildSquadResultOverlay((ViewGroup) root, dp, cardColor, cardStrokeColor, textColor, subTextColor, quitBtnColor, accentColor);
+        }
+
+        showOverlaySmoothly(thriveLobby);
+        initLobbyNetwork(true);
+    }
+
+    private void initLobbyNetwork(boolean asHost) {
+        if (p2pManager != null) {
+            if (mpRoleIsHost) p2pManager.closeAsHost(); else p2pManager.closeAsClient();
+        }
+        mpRoleIsHost = asHost;
+        myMpSlotId = asHost ? 0 : 1;
+        for (int i = 0; i < 4; i++) {
+            lobbySquad[i].occupied = false; lobbySquad[i].name = "Player " + (i + 1);
+            lobbySquad[i].female = false; lobbySquad[i].ready = false;
+        }
+        lobbySquad[myMpSlotId].occupied = true;
+        lobbySquad[myMpSlotId].name = localPlayerName;
+        lobbySquad[myMpSlotId].female = isPlayerFemale;
+        lobbySquad[myMpSlotId].ready = asHost;
+
+        if (thriveLobby != null) {
+            thriveLobby.setInviteCode("Generating code...");
+            thriveLobby.setLobbyState(mpRoleIsHost, myMpSlotId, mpSelectedMinutes, mpSelectedDiff, playgroundTheme, lobbySquad);
+        }
+
+        p2pManager = new ThriveP2PManager(new ThriveP2PManager.P2PListener() {
+            @Override public void onRoomCodeReady(String roomCode) {
+                if (thriveLobby != null) thriveLobby.setInviteCode(roomCode);
+            }
+            @Override public void onStatusChanged(String status) {
+                if (thriveLobby != null) thriveLobby.setStatusMessage(status);
+            }
+            @Override public void onPeerConnected(int peerId) {
+                if (mpRoleIsHost && peerId >= 1 && peerId <= 3) {
+                    lobbySquad[peerId].occupied = true;
+                    lobbySquad[peerId].name = "Friend " + peerId;
+                    lobbySquad[peerId].ready = false;
+                    syncLobbyUIAndBroadcastRoster();
+                } else if (!mpRoleIsHost) {
+                    sendClientProfileToHost();
+                }
+            }
+            @Override public void onPacketReceived(int peerId, String message) {
+                if (message.startsWith("PROF|") && mpRoleIsHost && peerId >= 1 && peerId <= 3) {
+                    String[] p = message.split("\\|");
+                    if (p.length >= 4) {
+                        lobbySquad[peerId].occupied = true;
+                        lobbySquad[peerId].name = ThriveLobby.sanitizeName(p[1], "Friend " + peerId);
+                        lobbySquad[peerId].female = "1".equals(p[2]);
+                        lobbySquad[peerId].ready = "1".equals(p[3]);
+                        runOnUiThread(() -> syncLobbyUIAndBroadcastRoster());
+                    }
+                    return;
+                }
+                if (message.startsWith("ROSTER|") && !mpRoleIsHost) {
+                    applyRosterFromHost(message);
+                    return;
+                }
+                if (message.startsWith("START|") && !mpRoleIsHost) {
+                    handleStartPacketOnClient(message);
+                    return;
+                }
+                if ("RETURN_LOBBY".equals(message) && !mpRoleIsHost) {
+                    runOnUiThread(() -> returnToPersistentLobby());
+                    return;
+                }
+                if (gameEngine != null) gameEngine.onP2PPacketReceived(peerId, message);
+            }
+            @Override public void onPeerDisconnected(int peerId, String reason) {
+                if (mpRoleIsHost && peerId >= 1 && peerId <= 3) {
+                    String leftName = lobbySquad[peerId].name;
+                    lobbySquad[peerId].occupied = false; lobbySquad[peerId].ready = false;
+                    Toast.makeText(ThriveActivity.this, leftName + " left the squad", Toast.LENGTH_SHORT).show();
+                    if (isMultiplayerSession && gameEngine != null) gameEngine.removeMultiplayerPeer(peerId);
+                    syncLobbyUIAndBroadcastRoster();
+                }
+            }
+            @Override public void onHostClosedLobby() {
+                Toast.makeText(ThriveActivity.this, "Host left — squad disconnected", Toast.LENGTH_SHORT).show();
+                leaveMultiplayerCompletely();
+            }
+        });
+        p2pManager.discoverStunCode(asHost);
+    }
+
+    private void sendClientProfileToHost() {
+        if (p2pManager != null && !mpRoleIsHost) {
+            p2pManager.sendToPeer(0, "PROF|" + ThriveLobby.sanitizeName(localPlayerName, "Player")
+                    + "|" + (isPlayerFemale ? 1 : 0) + "|" + (lobbySquad[myMpSlotId].ready ? 1 : 0));
+        }
+    }
+
+    private void syncLobbyUIAndBroadcastRoster() {
+        if (thriveLobby != null) {
+            thriveLobby.setLobbyState(mpRoleIsHost, myMpSlotId, mpSelectedMinutes, mpSelectedDiff, playgroundTheme, lobbySquad);
+        }
+        if (mpRoleIsHost && p2pManager != null) {
+            StringBuilder roster = new StringBuilder();
+            for (int i = 0; i < 4; i++) {
+                if (i > 0) roster.append(';');
+                ThriveLobby.SlotMember m = lobbySquad[i];
+                roster.append(m.occupied ? 1 : 0).append(',').append(ThriveLobby.sanitizeName(m.name, "Player")).append(',')
+                        .append(m.female ? 1 : 0).append(',').append(m.ready ? 1 : 0);
+            }
+            for (int s = 1; s <= 3; s++) {
+                if (p2pManager.isPeerConnected(s)) {
+                    p2pManager.sendToPeer(s, "ROSTER|" + s + "|" + mpSelectedDiff + "|" + mpSelectedMinutes + "|" + playgroundTheme + "|" + roster);
+                }
+            }
+        }
+    }
+
+    private void applyRosterFromHost(String msg) {
+        String[] p = msg.split("\\|");
+        if (p.length < 6) return;
+        try {
+            myMpSlotId = Math.max(1, Math.min(3, Integer.parseInt(p[1])));
+            mpSelectedDiff = Integer.parseInt(p[2]);
+            mpSelectedMinutes = Integer.parseInt(p[3]);
+            playgroundTheme = Integer.parseInt(p[4]);
+            String[] items = p[5].split(";");
+            for (int i = 0; i < 4 && i < items.length; i++) {
+                String[] f = items[i].split(",");
+                if (f.length >= 4) {
+                    lobbySquad[i].occupied = "1".equals(f[0]);
+                    lobbySquad[i].name = f[1];
+                    lobbySquad[i].female = "1".equals(f[2]);
+                    lobbySquad[i].ready = "1".equals(f[3]);
+                }
+            }
+            runOnUiThread(() -> {
+                if (gameEngine != null) gameEngine.setPlaygroundTheme(playgroundTheme);
+                if (thriveLobby != null) thriveLobby.setLobbyState(false, myMpSlotId, mpSelectedMinutes, mpSelectedDiff, playgroundTheme, lobbySquad);
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private void startSquadMatchAsHost() {
+        if (!mpRoleIsHost || p2pManager == null || p2pManager.getConnectedFriendCount() < 1) return;
+        long seed = System.currentTimeMillis() & 0xFFFFFFL;
+        int durSec = Math.max(60, mpSelectedMinutes * 60);
+
+        StringBuilder roster = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            if (i > 0) roster.append(';');
+            roster.append(lobbySquad[i].occupied ? 1 : 0).append(',')
+                    .append(ThriveLobby.sanitizeName(lobbySquad[i].name, "Player")).append(',')
+                    .append(lobbySquad[i].female ? 1 : 0);
+        }
+        String startPkt = "START|" + seed + "|" + mpSelectedDiff + "|" + durSec + "|" + playgroundTheme + "|" + roster;
+        p2pManager.broadcast(startPkt);
+        p2pManager.broadcast(startPkt);
+        launchSquadArena(true, 0, seed, mpSelectedDiff, durSec);
+    }
+
+    private void handleStartPacketOnClient(String msg) {
+        String[] p = msg.split("\\|");
+        if (p.length < 6) return;
+        try {
+            long seed = Long.parseLong(p[1]);
+            int diff = Integer.parseInt(p[2]);
+            int durSec = Integer.parseInt(p[3]);
+            int pg = Integer.parseInt(p[4]);
+            String[] items = p[5].split(";");
+            for (int i = 0; i < 4 && i < items.length; i++) {
+                String[] f = items[i].split(",");
+                if (f.length >= 3) {
+                    lobbySquad[i].occupied = "1".equals(f[0]);
+                    lobbySquad[i].name = f[1];
+                    lobbySquad[i].female = "1".equals(f[2]);
+                }
+            }
+            runOnUiThread(() -> {
+                playgroundTheme = pg;
+                if (gameEngine != null) gameEngine.setPlaygroundTheme(pg);
+                launchSquadArena(false, myMpSlotId, seed, diff, durSec);
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private void launchSquadArena(boolean asHost, int slotId, long seed, int diff, int durSec) {
+        if (gameEngine == null) return;
+        isMultiplayerSession = true;
+        currentDifficulty = diff; lockedRunDifficulty = diff; currentScore = 0;
+
+        hideOverlaySmoothly(thriveLobby);
+        hideOverlaySmoothly(difficultyOverlay);
+        hideOverlaySmoothly(mpResultOverlay);
+        if (tvTapToStart != null) tvTapToStart.setVisibility(View.GONE);
+        if (scoreContainer != null) scoreContainer.setVisibility(View.VISIBLE);
+        if (pauseIconView != null) pauseIconView.setIcon(GameIconView.ICON_PAUSE, pauseIconColor);
+        fadeInHudSmoothly(btnPause);
+
+        String[] names = new String[4]; boolean[] females = new boolean[4]; boolean[] occ = new boolean[4];
+        for (int i = 0; i < 4; i++) { names[i] = lobbySquad[i].name; females[i] = lobbySquad[i].female; occ[i] = lobbySquad[i].occupied; }
+
+        gameEngine.setMultiplayerListener(new Thrive2ndActivity.MultiplayerListener() {
+            @Override public void onMultiplayerHudUpdated(String topSummary, String subSummary, int remainingSec) {
+                updateMultiplayerTopPill(topSummary, subSummary, remainingSec, false);
+            }
+            @Override public void onMultiplayerMatchEnded(String[] n, int[] sc, int[] k, int[] d, boolean[] act, int mySlot) {
+                isMultiplayerSession = false;
+                showSquadMatchResults(n, sc, k, d, act, mySlot);
+            }
+            @Override public void onMultiplayerDisconnected(String reason) {
+                Toast.makeText(ThriveActivity.this, reason, Toast.LENGTH_SHORT).show();
+            }
+        });
+        gameEngine.startMultiplayerMatch(p2pManager, asHost, slotId, seed, diff, durSec, names, females, occ);
+        hideSystemBars();
+    }
+
+    private void updateMultiplayerTopPill(String topLine, String subLine, int remainingSec, boolean initialStretch) {
+        if (!isMultiplayerSession || btnPause == null || tvScore == null || tvBestScore == null) return;
+        int startWidth = btnPause.getWidth();
+        tvScore.setTextColor(savedTextColor); tvScore.setText(topLine);
+        int warnCol = (themeState == 0) ? Color.parseColor("#DC2626") : Color.parseColor("#FB7185");
+        tvBestScore.setTextColor(remainingSec <= 10 ? warnCol : savedSubTextColor);
+        tvBestScore.setText(subLine);
+
+        if (!(btnPause.getParent() instanceof View)) return;
+        View parent = (View) btnPause.getParent();
+        btnPause.measure(View.MeasureSpec.makeMeasureSpec(parent.getWidth(), View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(parent.getHeight(), View.MeasureSpec.AT_MOST));
+        int targetWidth = btnPause.getMeasuredWidth();
+        if (startWidth > 0 && Math.abs(targetWidth - startWidth) >= 4) {
+            if (pausePillWidthAnim != null) pausePillWidthAnim.cancel();
+            pausePillWidthAnim = ValueAnimator.ofInt(startWidth, targetWidth);
+            pausePillWidthAnim.setDuration(initialStretch ? 360L : 180L);
+            pausePillWidthAnim.setInterpolator(new DecelerateInterpolator());
+            pausePillWidthAnim.addUpdateListener(anim -> {
+                ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+                if (lp != null) { lp.width = (Integer) anim.getAnimatedValue(); btnPause.setLayoutParams(lp); }
+            });
+            pausePillWidthAnim.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator animation) {
+                    ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+                    if (lp != null) { lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp); }
+                    pausePillWidthAnim = null;
+                }
+            });
+            pausePillWidthAnim.start();
+        }
+    }
+
+    private void showSquadMatchResults(String[] names, int[] scores, int[] kills, int[] deaths, boolean[] active, int mySlot) {
+        Integer[] order = { 0, 1, 2, 3 };
+        java.util.Arrays.sort(order, (a, b) -> {
+            if (active[a] != active[b]) return active[a] ? -1 : 1;
+            if (scores[b] != scores[a]) return Integer.compare(scores[b], scores[a]);
+            if (kills[b] != kills[a]) return Integer.compare(kills[b], kills[a]);
+            return Integer.compare(deaths[a], deaths[b]);
+        });
+        int topSlot = order[0];
+        String verdict = (topSlot == mySlot) ? "VICTORY!  (" + names[topSlot] + ")" : (names[topSlot] + " WINS!");
+        StringBuilder sb = new StringBuilder();
+        int rank = 1, totalDeaths = 0;
+        for (int slot : order) {
+            if (!active[slot]) continue;
+            int dCount = (deaths != null && slot < deaths.length) ? deaths[slot] : 0;
+            totalDeaths += dCount;
+            if (sb.length() > 0) sb.append("\n");
+            sb.append("#").append(rank++).append("  ").append(names[slot])
+                    .append(slot == mySlot ? " (You)" : "")
+                    .append("  —  ").append(scores[slot]).append(" pts  (")
+                    .append(kills[slot]).append("K  •  ").append(dCount).append("D)");
+        }
+        sb.append("\n\nTotal Deaths: ").append(totalDeaths);
+        if (tvMpResultTitle != null) tvMpResultTitle.setText(verdict);
+        if (tvMpResultScores != null) tvMpResultScores.setText(sb.toString());
+        if (btnMpResultReturn != null) btnMpResultReturn.setText(mpRoleIsHost ? "Back to Lobby" : "Return to Lobby");
+        fadeOutHudSmoothly(btnPause);
+        showOverlaySmoothly(mpResultOverlay);
+    }
+
+    private void returnToPersistentLobby() {
+        isMultiplayerSession = false;
+        if (pausePillWidthAnim != null) { pausePillWidthAnim.cancel(); pausePillWidthAnim = null; }
+        if (btnPause != null) {
+            ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+            if (lp != null) { lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp); }
+            btnPause.setVisibility(View.INVISIBLE);
+        }
+        if (mpRoleIsHost) {
+            for (int i = 1; i <= 3; i++) lobbySquad[i].ready = false;
+            lobbySquad[0].ready = true;
+            if (p2pManager != null) {
+                p2pManager.broadcast("RETURN_LOBBY");
+                p2pManager.broadcast("RETURN_LOBBY");
+            }
+            syncLobbyUIAndBroadcastRoster();
+        } else {
+            lobbySquad[myMpSlotId].ready = false;
+            sendClientProfileToHost();
+            if (thriveLobby != null) {
+                thriveLobby.setLobbyState(false, myMpSlotId, mpSelectedMinutes, mpSelectedDiff, playgroundTheme, lobbySquad);
+            }
+        }
+        hideOverlaySmoothly(mpResultOverlay);
+        hideOverlaySmoothly(pauseOverlay);
+        showOverlaySmoothly(thriveLobby);
+        hideSystemBars();
+    }
+
+    private void leaveMultiplayerCompletely() {
+        if (p2pManager != null) {
+            if (mpRoleIsHost) p2pManager.closeAsHost(); else p2pManager.closeAsClient();
+            p2pManager = null;
+        }
+        isMultiplayerSession = false;
+        if (pausePillWidthAnim != null) { pausePillWidthAnim.cancel(); pausePillWidthAnim = null; }
+        if (btnPause != null) {
+            ViewGroup.LayoutParams lp = btnPause.getLayoutParams();
+            if (lp != null) { lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; btnPause.setLayoutParams(lp); }
+            btnPause.setVisibility(View.INVISIBLE);
+        }
+        if (gameEngine != null) gameEngine.disableMultiplayerMode();
+        hideOverlaySmoothly(thriveLobby);
+        hideOverlaySmoothly(mpResultOverlay);
+        hideOverlaySmoothly(pauseOverlay);
+        refreshDifficultyOverlayBests();
+        showOverlaySmoothly(difficultyOverlay);
+        hideSystemBars();
+    }
+
+    private void buildSquadResultOverlay(ViewGroup root, float dp, int cardColor, int cardStrokeColor,
+                                         int textColor, int subTextColor, int quitBtnColor, int accentColor) {
+        int panelBg = (themeState == 0) ? Color.parseColor("#E8F0E5") : (themeState == 1 ? Color.parseColor("#152C4D") : Color.parseColor("#0D111A"));
+        int panelStroke = (themeState == 0) ? Color.parseColor("#C5D9C1") : (themeState == 1 ? Color.parseColor("#284E80") : Color.parseColor("#1E293B"));
+        int accentText = (themeState == 2) ? Color.parseColor("#041322") : Color.WHITE;
+
+        mpResultOverlay = new RelativeLayout(this);
+        mpResultOverlay.setBackgroundColor(Color.parseColor("#D4000000"));
+        mpResultOverlay.setClickable(true); mpResultOverlay.setFocusable(true); mpResultOverlay.setElevation(30f * dp);
+
+        LinearLayout rCard = new LinearLayout(this);
+        rCard.setOrientation(LinearLayout.VERTICAL); rCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable rBg = new GradientDrawable();
+        rBg.setColor(cardColor); rBg.setCornerRadius(28f * dp); rBg.setStroke((int) (2.0f * dp), accentColor);
+        rCard.setBackground(rBg);
+        int rp = (int) (24 * dp); rCard.setPadding(rp, (int) (20 * dp), rp, (int) (20 * dp));
+        RelativeLayout.LayoutParams rcLp = new RelativeLayout.LayoutParams((int) (440 * dp), ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcLp.addRule(RelativeLayout.CENTER_IN_PARENT); rCard.setLayoutParams(rcLp);
+
+        tvMpResultTitle = new TextView(this);
+        tvMpResultTitle.setTextSize(23f); tvMpResultTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvMpResultTitle.setTextColor(accentColor); tvMpResultTitle.setGravity(Gravity.CENTER);
+        rCard.addView(tvMpResultTitle);
+
+        tvMpResultScores = new TextView(this);
+        tvMpResultScores.setTextSize(14.5f); tvMpResultScores.setTypeface(Typeface.DEFAULT_BOLD);
+        tvMpResultScores.setTextColor(textColor); tvMpResultScores.setGravity(Gravity.START);
+        tvMpResultScores.setLineSpacing(6f * dp, 1f);
+        GradientDrawable scBox = new GradientDrawable();
+        scBox.setColor(panelBg); scBox.setCornerRadius(16f * dp); scBox.setStroke((int) (1.2f * dp), panelStroke);
+        tvMpResultScores.setBackground(scBox);
+        tvMpResultScores.setPadding((int) (18 * dp), (int) (14 * dp), (int) (18 * dp), (int) (14 * dp));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.topMargin = (int) (12 * dp); scLp.bottomMargin = (int) (16 * dp); tvMpResultScores.setLayoutParams(scLp);
+        rCard.addView(tvMpResultScores);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL); btnRow.setGravity(Gravity.CENTER);
+
+        TextView btnLeave = new TextView(this);
+        btnLeave.setText("Leave Squad"); btnLeave.setTextSize(13.5f); btnLeave.setTypeface(Typeface.DEFAULT_BOLD);
+        btnLeave.setGravity(Gravity.CENTER); btnLeave.setTextColor(textColor);
+        GradientDrawable lvBg = new GradientDrawable(); lvBg.setColor(quitBtnColor); lvBg.setCornerRadius(100f * dp);
+        btnLeave.setBackground(lvBg);
+        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams((int) (140 * dp), (int) (44 * dp));
+        lvLp.rightMargin = (int) (10 * dp); btnLeave.setLayoutParams(lvLp);
+        btnLeave.setOnClickListener(v -> leaveMultiplayerCompletely());
+        btnRow.addView(btnLeave);
+
+        btnMpResultReturn = new TextView(this);
+        btnMpResultReturn.setText("Back to Lobby"); btnMpResultReturn.setTextSize(14f); btnMpResultReturn.setTypeface(Typeface.DEFAULT_BOLD);
+        btnMpResultReturn.setGravity(Gravity.CENTER); btnMpResultReturn.setTextColor(accentText);
+        GradientDrawable rtBg = new GradientDrawable(); rtBg.setColor(accentColor); rtBg.setCornerRadius(100f * dp);
+        btnMpResultReturn.setBackground(rtBg);
+        btnMpResultReturn.setLayoutParams(new LinearLayout.LayoutParams((int) (176 * dp), (int) (44 * dp)));
+        btnMpResultReturn.setOnClickListener(v -> returnToPersistentLobby());
+        btnRow.addView(btnMpResultReturn);
+
+        rCard.addView(btnRow);
+        mpResultOverlay.addView(rCard);
+        mpResultOverlay.setVisibility(View.GONE);
+        root.addView(mpResultOverlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private TextView makePillTab(String label, boolean active, int activeBg, int activeTxt, int idleBg, int idleTxt, float dp) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(13f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding((int) (14 * dp), (int) (8 * dp), (int) (14 * dp), (int) (8 * dp));
+        stylePillTab(tv, active, activeBg, activeTxt, idleBg, idleTxt, dp);
+        return tv;
+    }
+
+    private void stylePillTab(TextView tv, boolean active, int activeBg, int activeTxt, int idleBg, int idleTxt, float dp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(active ? activeBg : idleBg);
+        gd.setCornerRadius(100f * dp);
+        tv.setBackground(gd);
+        tv.setTextColor(active ? activeTxt : idleTxt);
     }
 
     // =========================================================================
@@ -879,10 +1461,16 @@ public class ThriveActivity extends AppCompatActivity {
 
         PauseTileHolder tileExit = createPauseTile(PauseTileIconView.ICON_EXIT, "Exit", "Leave game", dp, false, tileGap);
         stylePauseTile(tileExit, exitFill, exitStroke, exitText, exitSub, dp);
-        tileExit.root.setOnClickListener(v -> finish());
+        tileExit.root.setOnClickListener(v -> {
+            if (isMultiplayerSession) {
+                hideOverlaySmoothly(pauseOverlay);
+                leaveMultiplayerCompletely();
+            } else {
+                finish();
+            }
+        });
         row2.addView(tileExit.root);
         pauseCard.addView(row2);
-
         refreshPauseMenuUI();
     }
 
@@ -1453,6 +2041,14 @@ public class ThriveActivity extends AppCompatActivity {
     @Override
     public void onBackPressed() {
         if (openingOverlay != null && openingOverlay.getVisibility() == View.VISIBLE) { stopOpeningAnimationAndSound(); finish(); return; }
+            if (thriveLobby != null && thriveLobby.getVisibility() == View.VISIBLE) {
+                leaveMultiplayerCompletely();
+                return;
+            }
+            if (mpResultOverlay != null && mpResultOverlay.getVisibility() == View.VISIBLE) {
+                returnToPersistentLobby();
+                return;
+            }
         if (difficultyOverlay != null && difficultyOverlay.getVisibility() == View.VISIBLE) { finish(); return; }
         if (gameOverOverlay != null && gameOverOverlay.getVisibility() == View.VISIBLE) { finish(); return; }
         if (pauseOverlay != null && pauseOverlay.getVisibility() == View.VISIBLE) { finish(); return; }
@@ -1478,6 +2074,10 @@ public class ThriveActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         stopOpeningAnimationAndSound();
+        if (p2pManager != null) {
+            if (mpRoleIsHost) p2pManager.closeAsHost(); else p2pManager.closeAsClient();
+            p2pManager = null;
+        }
         super.onDestroy();
     }
 

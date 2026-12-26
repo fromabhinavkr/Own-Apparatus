@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" tools:ignore="Typos,ProtectedPermissions">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="Typos,ProtectedPermissions">
 
     <queries>
         <package android:name="com.whatsapp" />
@@ -70,8 +72,10 @@
         <activity android:name=".BreakoutActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" android:theme="@style/Theme.OwnPhotoONWall" />
         <activity android:name=".MazeBallActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:theme="@style/Theme.AppCompat.NoActionBar" />
         <activity android:name=".GlobeGameActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:theme="@style/Theme.AppCompat.NoActionBar" />
+
         <activity android:name=".ThriveActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:theme="@style/Theme.OwnPhotoONWall" tools:ignore="LockedOrientationActivity,SourceLockedOrientationActivity" />
         <activity android:name=".DriveOnActivity" android:label="DriveON" android:screenOrientation="landscape" android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout" android:exported="true" />
+        <activity android:name=".SilkBladeActivity" android:exported="false" android:screenOrientation="fullSensor" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:theme="@style/Theme.AppCompat.NoActionBar" tools:ignore="LockedOrientationActivity,SourceLockedOrientationActivity" />
         <activity android:name=".ToolsGalleryActivity" android:theme="@style/Theme.OwnPhotoONWall.Translucent" android:exported="false" />
 
         <activity android:name=".AudioEditorActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:screenOrientation="portrait" tools:ignore="LockedOrientationActivity,SourceLockedOrientationActivity">

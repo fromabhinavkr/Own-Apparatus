@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/gamesGalleryRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -87,161 +88,183 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <GridLayout
+            <com.google.android.flexbox.FlexboxLayout
                 android:id="@+id/gridRetroGames"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:alignmentMode="alignMargins"
-                android:columnCount="4">
+                app:alignItems="stretch"
+                app:flexDirection="row"
+                app:flexWrap="wrap"
+                app:justifyContent="flex_start">
 
                 <!-- 1. Snake -->
-                <LinearLayout
-                    android:id="@+id/cardSnakeGame"
+                <FrameLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
 
-                    <ImageView
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/gamesnake_preview" />
-
-                    <TextView
-                        android:id="@+id/textSnakeGame"
+                    <LinearLayout
+                        android:id="@+id/cardSnakeGame"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp"
-                        android:singleLine="true"
-                        android:text="Snake"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/gamesnake_preview" />
+
+                        <TextView
+                            android:id="@+id/textSnakeGame"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
+                            android:singleLine="true"
+                            android:text="Snake"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <!-- 2. Tetris -->
-                <LinearLayout
-                    android:id="@+id/cardTetris"
+                <FrameLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
 
-                    <ImageView
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/tetris_preview" />
-
-                    <TextView
-                        android:id="@+id/textTetris"
+                    <LinearLayout
+                        android:id="@+id/cardTetris"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp"
-                        android:singleLine="true"
-                        android:text="Tetris"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/tetris_preview" />
+
+                        <TextView
+                            android:id="@+id/textTetris"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
+                            android:singleLine="true"
+                            android:text="Tetris"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <!-- 3. Maze Ball -->
-                <LinearLayout
-                    android:id="@+id/cardMazeBall"
+                <FrameLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
 
-                    <ImageView
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/maze_game" />
-
-                    <TextView
-                        android:id="@+id/textMazeBall"
+                    <LinearLayout
+                        android:id="@+id/cardMazeBall"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp"
-                        android:singleLine="true"
-                        android:text="Maze Ball"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/maze_game" />
+
+                        <TextView
+                            android:id="@+id/textMazeBall"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
+                            android:singleLine="true"
+                            android:text="Maze Ball"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <!-- 4. Breakout -->
-                <LinearLayout
-                    android:id="@+id/cardBreakout"
+                <FrameLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
 
-                    <ImageView
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/breakout_preview" />
-
-                    <TextView
-                        android:id="@+id/textBreakout"
+                    <LinearLayout
+                        android:id="@+id/cardBreakout"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp"
-                        android:singleLine="true"
-                        android:text="Breakout"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </GridLayout>
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/breakout_preview" />
+
+                        <TextView
+                            android:id="@+id/textBreakout"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
+                            android:singleLine="true"
+                            android:text="Breakout"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
+            </com.google.android.flexbox.FlexboxLayout>
 
             <!-- Divider -->
             <View
@@ -286,186 +309,250 @@
                     android:paddingEnd="10dp"
                     android:paddingTop="2dp"
                     android:paddingBottom="2dp"
-                    android:text="4 games"
+                    android:text="5 games"
                     android:textSize="11sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <GridLayout
+            <com.google.android.flexbox.FlexboxLayout
                 android:id="@+id/gridSpecialGames"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:alignmentMode="alignMargins"
-                android:columnCount="4">
+                app:alignItems="stretch"
+                app:flexDirection="row"
+                app:flexWrap="wrap"
+                app:justifyContent="flex_start">
 
                 <!-- 1. Rag Thrive -->
-                <LinearLayout
-                    android:id="@+id/cardThrive"
+                <FrameLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
-
-                    <ImageView
-                        android:id="@+id/imgThrive"
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/breakout_preview" />
-
-                    <TextView
-                        android:id="@+id/textThrive"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp"
-                        android:singleLine="true"
-                        android:text="Rag Thrive"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- 2. Flappy Bird -->
-                <LinearLayout
-                    android:id="@+id/cardFlappyBird"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
-
-                    <ImageView
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/flappy_preview" />
-
-                    <TextView
-                        android:id="@+id/textFlappyBird"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp"
-                        android:singleLine="true"
-                        android:text="Flappy Bird"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- 3. DriveOn -->
-                <LinearLayout
-                    android:id="@+id/cardDriveOn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
-
-                    <ImageView
-                        android:id="@+id/imgDriveOn"
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/driveonicon" />
-
-                    <TextView
-                        android:id="@+id/textDriveOn"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp"
-                        android:singleLine="true"
-                        android:text="DriveOn"
-                        android:textSize="13.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- 4. My Planet -->
-                <LinearLayout
-                    android:id="@+id/cardMyPlanet"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_columnWeight="1"
-                    android:layout_gravity="fill_horizontal"
-                    android:layout_margin="5dp"
-                    android:background="@drawable/bg_gallery_card"
-                    android:clickable="true"
-                    android:clipToOutline="true"
-                    android:elevation="2dp"
-                    android:focusable="true"
-                    android:orientation="vertical">
-
-                    <ImageView
-                        android:layout_width="match_parent"
-                        android:layout_height="88dp"
-                        android:padding="10dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/myplanet_preview" />
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
 
                     <LinearLayout
+                        android:id="@+id/cardThrive"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:orientation="horizontal"
-                        android:paddingStart="6dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="10dp">
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:id="@+id/imgThrive"
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/breakout_preview" />
 
                         <TextView
-                            android:id="@+id/textMyPlanet"
-                            android:layout_width="wrap_content"
+                            android:id="@+id/textThrive"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:ellipsize="end"
+                            android:gravity="center"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
                             android:singleLine="true"
-                            android:text="My Planet"
+                            android:text="Rag Thrive"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
+
+                <!-- 2. Flappy Bird -->
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
+
+                    <LinearLayout
+                        android:id="@+id/cardFlappyBird"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/flappy_preview" />
 
                         <TextView
-                            android:id="@+id/btnHelpMyPlanet"
-                            android:layout_width="19dp"
-                            android:layout_height="19dp"
-                            android:layout_marginStart="5dp"
-                            android:clickable="true"
-                            android:focusable="true"
+                            android:id="@+id/textFlappyBird"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
                             android:gravity="center"
-                            android:text="\?"
-                            android:textSize="11sp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
+                            android:singleLine="true"
+                            android:text="Flappy Bird"
+                            android:textSize="13.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
-                </LinearLayout>
-            </GridLayout>
+                </FrameLayout>
+
+                <!-- 3. DriveOn -->
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
+
+                    <LinearLayout
+                        android:id="@+id/cardDriveOn"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:id="@+id/imgDriveOn"
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/driveonicon" />
+
+                        <TextView
+                            android:id="@+id/textDriveOn"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
+                            android:singleLine="true"
+                            android:text="DriveOn"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
+
+                <!-- 4. My Planet -->
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
+
+                    <LinearLayout
+                        android:id="@+id/cardMyPlanet"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/myplanet_preview" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp">
+
+                            <TextView
+                                android:id="@+id/textMyPlanet"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:singleLine="true"
+                                android:text="My Planet"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnHelpMyPlanet"
+                                android:layout_width="19dp"
+                                android:layout_height="19dp"
+                                android:layout_marginStart="5dp"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="\?"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </FrameLayout>
+
+                <!-- 5. Silk Blade -->
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:padding="5dp"
+                    app:layout_flexBasisPercent="24.9%">
+
+                    <LinearLayout
+                        android:id="@+id/cardSilkBlade"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_gallery_card"
+                        android:clickable="true"
+                        android:clipToOutline="true"
+                        android:elevation="2dp"
+                        android:focusable="true"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:id="@+id/imgSilkBlade"
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter" />
+
+                        <TextView
+                            android:id="@+id/textSilkBlade"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="10dp"
+                            android:singleLine="true"
+                            android:text="Board Games"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
+            </com.google.android.flexbox.FlexboxLayout>
 
         </LinearLayout>
     </ScrollView>

@@ -13,7 +13,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = 4
-        versionName = "12.5.0"
+        versionName = "13.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -52,6 +52,9 @@ dependencies {
 
     // Google ML Kit Document Scanner (Scan to PDF Engine)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    implementation("com.google.android.flexbox:flexbox:3.0.0")
+    //forbrowser
+    implementation("androidx.webkit:webkit:1.18.0")
 
     // LibGDX 3D Open-World Driving Game Dependencies
     val gdxVersion = "1.12.1"

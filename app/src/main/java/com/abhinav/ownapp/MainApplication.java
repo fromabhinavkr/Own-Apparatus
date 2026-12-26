@@ -53,7 +53,7 @@ public class MainApplication extends Application {
 
             @Override public void onActivityPaused(@NonNull Activity activity) {}
             @Override public void onActivityStopped(@NonNull Activity activity) {}
-            @Override public void onActivitySaveInstanceState(@NonNull Activity activity, @NonNull Bundle outState) {}
+            @Override public void onActivitySaveInstanceState(@NonNull Activity activity, @Nullable Bundle outState) {}
             @Override public void onActivityDestroyed(@NonNull Activity activity) {}
         });
     }
@@ -84,6 +84,7 @@ public class MainApplication extends Application {
         }
     }
 
+    @SuppressWarnings("deprecation")
     public static void applyGlobalStatusBarTheme(Activity activity) {
         Window window = activity.getWindow();
         if (window != null) {
@@ -114,11 +115,9 @@ public class MainApplication extends Application {
             window.setBackgroundDrawable(new ColorDrawable(topBarBg));
 
             WindowInsetsControllerCompat windowController = WindowCompat.getInsetsController(window, window.getDecorView());
-            if (windowController != null) {
-                boolean isLight = (themeState == 0);
-                windowController.setAppearanceLightStatusBars(isLight);
-                windowController.setAppearanceLightNavigationBars(isLight);
-            }
+            boolean isLight = (themeState == 0);
+            windowController.setAppearanceLightStatusBars(isLight);
+            windowController.setAppearanceLightNavigationBars(isLight);
         }
     }
 
@@ -126,6 +125,7 @@ public class MainApplication extends Application {
         return activity instanceof SlateActivity ||
                 activity instanceof ThriveActivity ||
                 activity instanceof DriveOnActivity ||
+                activity instanceof SilkBladeActivity ||
                 activity instanceof TextPadActivity ||
                 activity instanceof GlobeGameActivity ||
                 activity instanceof GamesGalleryActivity ||
@@ -138,6 +138,7 @@ public class MainApplication extends Application {
         return activity instanceof SlateActivity ||
                 activity instanceof ThriveActivity ||
                 activity instanceof DriveOnActivity ||
+                activity instanceof SilkBladeActivity ||
                 activity instanceof GlobeGameActivity ||
                 activity instanceof GamesGalleryActivity ||
                 activity instanceof ToolsGalleryActivity ||

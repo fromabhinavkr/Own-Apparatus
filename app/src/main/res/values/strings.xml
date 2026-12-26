@@ -27,4 +27,7 @@
     <string name="whatsapp_sticker_title">Sticker Maker</string>
     <string name="pick_image">Select Photo</string>
     <string name="add_to_whatsapp">Add to WhatsApp</string>
+    <string name="how_to_play_title">How to Play</string>
+    <string name="how_to_play_got_it">Got it!</string>
+    <string name="how_to_play_my_planet_message">🌍 Explore Phase:\nSwipe to rotate the globe and double-tap to cycle through different planets. Enjoy the relaxing view of space!\n\n🛸 Alien Invasion:\nReady for a challenge? Long-press the planet to trigger an invasion! Tap incoming UFOs to destroy them before they crash into the surface and take your lives.\n\n🛡️ Divine Shield:\nFor every 25 points you score, you will unleash a majestic celestial shockwave that instantly destroys all nearby enemies.</string>
 </resources>
