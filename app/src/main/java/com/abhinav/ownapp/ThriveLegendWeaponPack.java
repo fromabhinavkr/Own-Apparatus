@@ -48,6 +48,13 @@ public class ThriveLegendWeaponPack {
     public static void resetScytheRedGlow() {
         scytheRedGlowUntilMs = 0L;
     }
+    public static volatile boolean hammerThrowCharged = false;
+    public static volatile boolean hammerInFlight = false;
+
+    public static void resetHammerState() {
+        hammerThrowCharged = false;
+        hammerInFlight = false;
+    }
 
     public static boolean isScytheRedGlowActive(long nowMs) {
         return nowMs < scytheRedGlowUntilMs;
@@ -163,7 +170,7 @@ public class ThriveLegendWeaponPack {
     public static String getPowerDetails(int weaponType) {
         switch (weaponType) {
             case WEAPON_URUMI: return "DMG: 95 • 360° Whip & Cuts";
-            case WEAPON_HAMMER: return "DMG: 145 • Stun Slam AoE";
+            case WEAPON_HAMMER: return "DMG: 145 • 10K Flying Throw";
             case WEAPON_AXE: return "DMG: 125 • Bleed Cleave";
             case WEAPON_SCYTHE: return "DMG: 105 • Pull & +5 HP Kill";
             case WEAPON_M1_GARAND: return "DMG: 66 • 8th Shot PING 2x";
@@ -480,25 +487,28 @@ public class ThriveLegendWeaponPack {
                 canvas.drawPath(path, strokePaint);
                 break;
             }
-            case WEAPON_HAMMER: { // Heavy 20lb Sledge / War Maul tilted dynamically
+            case WEAPON_HAMMER: { // Ornate Norse War Hammer with flared pommel, stepped bevels & top finial
                 canvas.rotate(-34f);
-                // Long reinforced handle
-                rect.set(-19.5f * s, -2.0f * s, 8.5f * s, 2.0f * s);
-                canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, paint);
-                // Pommel cap
-                rect.set(-20.2f * s, -3.2f * s, -17.2f * s, 3.2f * s);
+                // Tapered handle + flared ornate pommel
+                rect.set(-18.2f * s, -2.0f * s, 8.2f * s, 2.0f * s);
                 canvas.drawRoundRect(rect, 1.0f * s, 1.0f * s, paint);
-                // Massive octagonal beveled steel sledge head
                 path.reset();
-                path.moveTo(5.2f * s, -11.5f * s);
-                path.lineTo(14.8f * s, -11.5f * s);
-                path.lineTo(16.8f * s, -8.5f * s);
-                path.lineTo(16.8f * s, 8.5f * s);
-                path.lineTo(14.8f * s, 11.5f * s);
-                path.lineTo(5.2f * s, 11.5f * s);
-                path.lineTo(3.2f * s, 8.5f * s);
-                path.lineTo(3.2f * s, -8.5f * s);
-                path.close();
+                path.moveTo(-17.8f * s, -2.4f * s); path.lineTo(-20.6f * s, -3.8f * s);
+                path.lineTo(-20.6f * s, 3.8f * s); path.lineTo(-17.8f * s, 2.4f * s); path.close();
+                canvas.drawPath(path, paint);
+                // Center heavy collar block + top finial dome
+                rect.set(5.2f * s, -7.2f * s, 14.8f * s, 7.2f * s);
+                canvas.drawRoundRect(rect, 1.4f * s, 1.4f * s, paint);
+                rect.set(14.5f * s, -3.0f * s, 17.6f * s, 3.0f * s);
+                canvas.drawRoundRect(rect, 1.6f * s, 1.6f * s, paint);
+                // Stepped beveled upper & lower striking heads
+                path.reset();
+                path.moveTo(4.0f * s, -12.4f * s); path.lineTo(15.6f * s, -12.4f * s);
+                path.lineTo(16.6f * s, -7.0f * s); path.lineTo(3.0f * s, -7.0f * s); path.close();
+                canvas.drawPath(path, paint);
+                path.reset();
+                path.moveTo(3.0f * s, 7.0f * s); path.lineTo(16.6f * s, 7.0f * s);
+                path.lineTo(15.6f * s, 12.4f * s); path.lineTo(4.0f * s, 12.4f * s); path.close();
                 canvas.drawPath(path, paint);
                 break;
             }
@@ -758,12 +768,22 @@ public class ThriveLegendWeaponPack {
             }
             case WEAPON_HAMMER: {
                 canvas.rotate(-26f);
-                paint.setColor(Color.parseColor("#92400E"));
-                rect.set(-20f * s, -2.2f * s, 10f * s, 2.2f * s); canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, paint); canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, strokePaint);
-                paint.setColor(Color.parseColor("#94A3B8"));
-                rect.set(4f * s, -11.5f * s, 17.5f * s, 11.5f * s); canvas.drawRoundRect(rect, 2.6f * s, 2.6f * s, paint); canvas.drawRoundRect(rect, 2.6f * s, 2.6f * s, strokePaint);
-                paint.setColor(Color.parseColor("#E2E8F0"));
-                rect.set(5.5f * s, -9.5f * s, 10.5f * s, 9.5f * s); canvas.drawRect(rect, paint);
+                // Carved wooden haft + crimson-brown leather grip wrap + iron pommel
+                paint.setColor(Color.parseColor("#7C4A22"));
+                rect.set(-18.5f * s, -2.1f * s, 9.5f * s, 2.1f * s);
+                canvas.drawRoundRect(rect, 1.1f * s, 1.1f * s, paint); canvas.drawRoundRect(rect, 1.1f * s, 1.1f * s, strokePaint);
+                paint.setColor(Color.parseColor("#991B1B"));
+                rect.set(-14.5f * s, -2.4f * s, -5.0f * s, 2.4f * s); canvas.drawRect(rect, paint);
+                paint.setColor(Color.parseColor("#64748B"));
+                rect.set(-20.4f * s, -3.5f * s, -17.2f * s, 3.5f * s); canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, paint); canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, strokePaint);
+                // Antiqued steel & bronze stepped war-hammer head + top finial
+                paint.setColor(Color.parseColor("#64748B"));
+                rect.set(4.5f * s, -12.0f * s, 16.2f * s, 12.0f * s); canvas.drawRoundRect(rect, 2.2f * s, 2.2f * s, paint); canvas.drawRoundRect(rect, 2.2f * s, 2.2f * s, strokePaint);
+                paint.setColor(Color.parseColor("#A18253"));
+                rect.set(5.6f * s, -6.4f * s, 15.0f * s, 6.4f * s); canvas.drawRect(rect, paint); canvas.drawRect(rect, strokePaint);
+                paint.setColor(Color.parseColor("#CBD5E1"));
+                canvas.drawCircle(10.3f * s, 0f, 3.4f * s, paint);
+                rect.set(16.0f * s, -2.6f * s, 18.6f * s, 2.6f * s); canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, paint); canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, strokePaint);
                 break;
             }
             case WEAPON_AXE: {
@@ -926,16 +946,10 @@ public class ThriveLegendWeaponPack {
                 }
             }
         } else if (weaponType == WEAPON_HAMMER) {
-            // Long timber shaft + massive beveled steel war-maul head
-            paint.setColor(Color.parseColor("#78350F"));
-            rect.set(r * 0.35f, -r * 0.12f, r * 2.35f, r * 0.12f);
-            canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint); canvas.drawRoundRect(rect, 2f * dp, 2f * dp, strokePaint);
-            paint.setColor(Color.parseColor("#64748B"));
-            rect.set(r * 1.98f, -r * 0.62f, r * 2.74f, r * 0.62f);
-            canvas.drawRoundRect(rect, 4f * dp, 4f * dp, paint); canvas.drawRoundRect(rect, 4f * dp, 4f * dp, strokePaint);
-            paint.setColor(Color.parseColor("#CBD5E1"));
-            rect.set(r * 2.12f, -r * 0.50f, r * 2.40f, r * 0.50f);
-            canvas.drawRect(rect, paint);
+            // Hide held hammer while the player's hammer is spinning mid-air
+            if (!hammerInFlight) {
+                drawDetailedWarHammer(canvas, r, dp, slashPhase, starPhase, hammerThrowCharged, paint, strokePaint, path, rect);
+            }
         } else if (weaponType == WEAPON_AXE) {
             // Long axe handle + gleaming double-bit bearded axe head
             paint.setColor(Color.parseColor("#78350F"));
@@ -1153,6 +1167,208 @@ public class ThriveLegendWeaponPack {
         paint.setStyle(Paint.Style.FILL);
         strokePaint.setAlpha(255);
         strokePaint.setStyle(Paint.Style.STROKE);
+    }
+
+    public static void drawFlyingWarHammer(Canvas canvas, float x, float y, float r, float dp,
+                                           float spinDeg, float starPhase,
+                                           Paint paint, Paint strokePaint, Path path, RectF rect) {
+        // Ground contact shadow beneath the flying hammer
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.argb(95, 0, 0, 0));
+        canvas.drawOval(x - r * 0.85f, y + r * 0.32f, x + r * 0.85f, y + r * 0.88f, paint);
+
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.rotate(spinDeg);
+
+        // Spinning golden kinetic wind rings around the flying war hammer
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setColor(Color.argb(125, 250, 204, 21));
+        strokePaint.setStrokeWidth(3.2f * dp);
+        canvas.drawArc(-r * 1.45f, -r * 1.45f, r * 1.45f, r * 1.45f, 0f, 120f, false, strokePaint);
+        canvas.drawArc(-r * 1.45f, -r * 1.45f, r * 1.45f, r * 1.45f, 180f, 120f, false, strokePaint);
+        strokePaint.setAlpha(255);
+
+        // Center the ornate Norse hammer on its mass center so it spins naturally
+        canvas.translate(-r * 1.65f, 0f);
+        drawDetailedWarHammer(canvas, r, dp, 0.8f, starPhase, true, paint, strokePaint, path, rect);
+        canvas.restore();
+    }
+
+    private static void drawDetailedWarHammer(Canvas canvas, float r, float dp, float slashPhase,
+                                              float starPhase, boolean charged,
+                                              Paint paint, Paint strokePaint, Path path, RectF rect) {
+        int outline    = 0xFF141210;
+        int steelDark  = 0xFF333942;
+        int steelMid   = 0xFF646E7A;
+        int steelLit   = 0xFFB8C2CC;
+        int bronzeDark = 0xFF4F3B24;
+        int bronzeMid  = 0xFF9C7B4F;
+        int bronzeLit  = 0xFFD9BC8A;
+        int woodDark   = 0xFF422310;
+        int woodMid    = 0xFF784320;
+        int woodLit    = 0xFFA66638;
+
+        float chargePulse = charged ? (0.72f + 0.28f * (float) Math.sin(starPhase * 8.5f)) : 0f;
+
+        // 0. Charged Golden-Amber Rune Aura when 10 kills reached (next swing throws!)
+        if (charged) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new RadialGradient(r * 2.26f, 0f, r * 1.18f,
+                    new int[]{Color.argb((int) (140 * chargePulse), 250, 204, 21),
+                            Color.argb((int) (68 * chargePulse), 245, 158, 11), Color.TRANSPARENT},
+                    new float[]{0.15f, 0.60f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(r * 2.26f, 0f, r * 1.18f, paint);
+            paint.setShader(null);
+        }
+
+        // =====================================================================
+        // 1. FLARED ENGRAVED IRON POMMEL CAP (EXTENDS BEHIND THE PLAYER'S HAND)
+        // =====================================================================
+        paint.setStyle(Paint.Style.FILL);
+        path.reset();
+        path.moveTo(r * 0.14f, -r * 0.19f);
+        path.lineTo(r * 0.42f, -r * 0.13f);
+        path.lineTo(r * 0.42f, r * 0.13f);
+        path.lineTo(r * 0.14f, r * 0.19f);
+        path.quadTo(r * 0.08f, 0f, r * 0.14f, -r * 0.19f);
+        path.close();
+        paint.setShader(new LinearGradient(r * 0.12f, -r * 0.18f, r * 0.42f, r * 0.18f,
+                new int[]{steelDark, steelLit, steelMid, steelDark}, new float[]{0f, 0.35f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setStyle(Paint.Style.STROKE); strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.25f * dp);
+        canvas.drawPath(path, strokePaint);
+        // Bronze pommel ring accent
+        strokePaint.setColor(bronzeMid); strokePaint.setStrokeWidth(1.2f * dp);
+        canvas.drawLine(r * 0.36f, -r * 0.13f, r * 0.36f, r * 0.13f, strokePaint);
+
+        // =====================================================================
+        // 2. CARVED HARDWOOD SHAFT + CRIMSON LEATHER GRIP WRAP (CENTERED IN HAND)
+        // =====================================================================
+        rect.set(r * 0.40f, -r * 0.115f, r * 1.98f, r * 0.115f);
+        paint.setShader(new LinearGradient(0f, -r * 0.12f, 0f, r * 0.12f,
+                new int[]{woodDark, woodLit, woodMid, woodDark}, new float[]{0f, 0.32f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint); paint.setShader(null);
+        // Fine wood grain lines along upper shaft
+        strokePaint.setColor(woodDark); strokePaint.setAlpha(135); strokePaint.setStrokeWidth(0.8f * dp);
+        canvas.drawLine(r * 1.24f, -r * 0.045f, r * 1.88f, -r * 0.045f, strokePaint);
+        canvas.drawLine(r * 1.28f, r * 0.045f, r * 1.86f, r * 0.045f, strokePaint);
+        strokePaint.setAlpha(255);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.2f * dp);
+        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, strokePaint);
+
+        // Crimson-leather wrapped handle grip (sits right in the player's gripping hand at r*0.78)
+        rect.set(r * 0.48f, -r * 0.13f, r * 1.18f, r * 0.13f);
+        paint.setShader(new LinearGradient(0f, -r * 0.13f, 0f, r * 0.13f,
+                new int[]{0xFF450A0A, 0xFFB91C1C, 0xFF7F1D1D, 0xFF2E0707}, new float[]{0f, 0.34f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint); paint.setShader(null);
+        // Criss-cross leather wrap bands + steel binding ferrules
+        strokePaint.setColor(0xFF2E0707); strokePaint.setStrokeWidth(1.0f * dp);
+        for (int k = 0; k < 5; k++) {
+            float wx = r * (0.56f + k * 0.13f);
+            canvas.drawLine(wx - r * 0.04f, -r * 0.12f, wx + r * 0.04f, r * 0.12f, strokePaint);
+        }
+        paint.setColor(steelMid);
+        rect.set(r * 0.44f, -r * 0.145f, r * 0.52f, r * 0.145f); canvas.drawRect(rect, paint);
+        rect.set(r * 1.15f, -r * 0.145f, r * 1.23f, r * 0.145f); canvas.drawRect(rect, paint);
+        // Heavy neck collar right beneath hammerhead
+        paint.setShader(new LinearGradient(0f, -r * 0.17f, 0f, r * 0.17f, steelDark, steelLit, Shader.TileMode.CLAMP));
+        rect.set(r * 1.76f, -r * 0.165f, r * 1.96f, r * 0.165f);
+        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.1f * dp); canvas.drawRoundRect(rect, 2f * dp, 2f * dp, strokePaint);
+
+        // =====================================================================
+        // 3. MASSIVE STEPPED BEVELED NORSE WAR-HAMMER HEAD (MATCHING IMAGE 1)
+        // =====================================================================
+        // 3A. Top bronze/iron finial cap crowning the hammerhead
+        path.reset();
+        path.moveTo(r * 2.60f, -r * 0.22f);
+        path.lineTo(r * 2.74f, -r * 0.16f);
+        path.quadTo(r * 2.84f, 0f, r * 2.74f, r * 0.16f);
+        path.lineTo(r * 2.60f, r * 0.22f);
+        path.close();
+        paint.setShader(new LinearGradient(r * 2.60f, -r * 0.22f, r * 2.82f, r * 0.22f,
+                new int[]{bronzeDark, bronzeLit, bronzeMid}, new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.2f * dp); canvas.drawPath(path, strokePaint);
+
+        // 3B. Twin Stepped Octagonal Striking Faces (upper -Y and lower +Y hammer ends)
+        for (int side = -1; side <= 1; side += 2) {
+            float yInner = side * r * 0.34f;
+            float yMid   = side * r * 0.68f;
+            float yOuter = side * r * 0.78f;
+
+            // Main heavy forged iron striking block
+            path.reset();
+            path.moveTo(r * 1.92f, yInner);
+            path.lineTo(r * 1.88f, yMid);
+            path.lineTo(r * 2.02f, yOuter);
+            path.lineTo(r * 2.54f, yOuter);
+            path.lineTo(r * 2.68f, yMid);
+            path.lineTo(r * 2.64f, yInner);
+            path.close();
+
+            paint.setShader(new LinearGradient(r * 1.88f, yInner, r * 2.68f, yOuter,
+                    new int[]{steelDark, steelLit, steelMid, steelDark}, new float[]{0f, 0.36f, 0.70f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null);
+
+            // Recessed antiqued bronze side plate + metallic rivets
+            rect.set(r * 2.02f, Math.min(yInner + side * r * 0.08f, yMid - side * r * 0.06f),
+                    r * 2.54f, Math.max(yInner + side * r * 0.08f, yMid - side * r * 0.06f));
+            paint.setColor(bronzeDark); canvas.drawRect(rect, paint);
+            strokePaint.setColor(charged ? Color.rgb(253, 224, 71) : bronzeLit);
+            strokePaint.setStrokeWidth(1.05f * dp);
+            canvas.drawRect(rect, strokePaint);
+
+            // Engraved geometric Nordic fretwork lines inside the face
+            float cyFace = (yInner + yMid) * 0.5f;
+            strokePaint.setColor(charged ? Color.argb((int) (235 * chargePulse), 255, 238, 120) : bronzeMid);
+            strokePaint.setStrokeWidth(0.9f * dp);
+            canvas.drawLine(r * 2.10f, cyFace, r * 2.46f, cyFace, strokePaint);
+            canvas.drawLine(r * 2.28f, cyFace - r * 0.09f, r * 2.28f, cyFace + r * 0.09f, strokePaint);
+
+            // Crisp beveled outer contour
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.3f * dp);
+            canvas.drawPath(path, strokePaint);
+            // Bright chamfered metallic edge highlight along striking face
+            strokePaint.setColor(steelLit); strokePaint.setStrokeWidth(1.0f * dp);
+            canvas.drawLine(r * 2.04f, yMid, r * 2.52f, yMid, strokePaint);
+        }
+
+        // 3C. Central Reinforced Bronze & Iron Medallion Housing
+        rect.set(r * 1.94f, -r * 0.36f, r * 2.62f, r * 0.36f);
+        paint.setShader(new LinearGradient(r * 1.94f, -r * 0.36f, r * 2.62f, r * 0.36f,
+                new int[]{bronzeDark, bronzeLit, bronzeMid, bronzeDark}, new float[]{0f, 0.36f, 0.70f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, 2.5f * dp, 2.5f * dp, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.3f * dp);
+        canvas.drawRoundRect(rect, 2.5f * dp, 2.5f * dp, strokePaint);
+
+        // Twin heavy iron clamp bands strapping the center block + 4 corner rivets
+        paint.setColor(steelDark);
+        rect.set(r * 1.96f, -r * 0.36f, r * 2.06f, r * 0.36f); canvas.drawRect(rect, paint);
+        rect.set(r * 2.50f, -r * 0.36f, r * 2.60f, r * 0.36f); canvas.drawRect(rect, paint);
+        paint.setColor(steelLit);
+        float[] rxR = { r * 2.01f, r * 2.55f };
+        for (float rx : rxR) {
+            canvas.drawCircle(rx, -r * 0.24f, 1.3f * dp, paint);
+            canvas.drawCircle(rx, r * 0.24f, 1.3f * dp, paint);
+        }
+
+        // Central engraved Norse circular emblem (glows bright molten gold when 10-kill throw is charged!)
+        float cxHead = r * 2.28f;
+        paint.setColor(charged ? Color.rgb(254, 240, 138) : bronzeDark);
+        canvas.drawCircle(cxHead, 0f, r * 0.20f, paint);
+        strokePaint.setColor(charged ? Color.rgb(255, 255, 255) : bronzeLit);
+        strokePaint.setStrokeWidth(1.25f * dp);
+        canvas.drawCircle(cxHead, 0f, r * 0.20f, strokePaint);
+        // Crossed Norse rune knot inside medallion
+        strokePaint.setColor(charged ? Color.rgb(217, 119, 6) : bronzeLit);
+        strokePaint.setStrokeWidth(1.05f * dp);
+        canvas.drawLine(cxHead - r * 0.11f, -r * 0.11f, cxHead + r * 0.11f, r * 0.11f, strokePaint);
+        canvas.drawLine(cxHead + r * 0.11f, -r * 0.11f, cxHead - r * 0.11f, r * 0.11f, strokePaint);
+
+        paint.setShader(null); paint.setAlpha(255); paint.setStyle(Paint.Style.FILL);
+        strokePaint.setAlpha(255); strokePaint.setStyle(Paint.Style.STROKE);
     }
 
     private static void drawFlexibleUrumiRibbon(Canvas canvas, float startX, float r, float dp,

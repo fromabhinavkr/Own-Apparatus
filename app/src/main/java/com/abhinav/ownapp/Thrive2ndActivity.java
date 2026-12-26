@@ -164,7 +164,11 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             ThriveLegendWeaponPack.WEAPON_M249_SAW, ThriveLegendWeaponPack.WEAPON_DOUBLE_BARREL, ThriveLegendWeaponPack.WEAPON_STEYR_AUG,
             ThriveLegendWeaponPack.WEAPON_M202_FLASH
     };
-    private int revolverShotCounter = 0, garandShotCounter = 0, sawShotCounter = 0, scytheKillCounter = 0;
+    private int revolverShotCounter = 0, garandShotCounter = 0, sawShotCounter = 0, scytheKillCounter = 0, hammerKillCounter = 0;
+    private boolean hammerThrowCharged = false;
+    private FlyingHammer flyingHammer = null;
+    private final List<GroundCrater> groundCraters = new ArrayList<>();
+    private final List<MudClod> mudClods = new ArrayList<>();
     private final RectF rightWeaponCardRect = new RectF(), rightKnifeBtnRect = new RectF();
     private final RectF rightMedkitBtnRect = new RectF(), rightShieldBtnRect = new RectF();
     private int storedHealthKits = 3, storedShields = 3;
@@ -386,6 +390,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         super.onDetachedFromWindow();
         Choreographer.getInstance().removeFrameCallback(this);
         removeCallbacks(weaponPickerLongPressRunnable);
+        flyingHammer = null; ThriveLegendWeaponPack.hammerInFlight = false;
         if (natureRenderer != null) natureRenderer.release();
         if (spaceRenderer != null) spaceRenderer.release();
         if (audioExecutor != null) { audioExecutor.shutdown(); audioExecutor = null; }
@@ -608,8 +613,11 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     public void resetGame() {
-        score = 0; waveCounter = 0; killStreak = 0; killsThisGame = 0; deathsThisGame = 0; garandShotCounter = 0; sawShotCounter = 0; scytheKillCounter = 0; lastDeathCause = "Killed in Action";
+        score = 0; waveCounter = 0; killStreak = 0; killsThisGame = 0; deathsThisGame = 0; garandShotCounter = 0; sawShotCounter = 0; scytheKillCounter = 0; hammerKillCounter = 0; lastDeathCause = "Killed in Action";
+        hammerThrowCharged = false; flyingHammer = null;
         ThriveLegendWeaponPack.resetScytheRedGlow();
+        ThriveLegendWeaponPack.resetHammerState();
+        groundCraters.clear(); mudClods.clear();
         nextEnemyNetId = 1;
         for (int i = 0; i < weaponShotsUsed.length; i++) weaponShotsUsed[i] = 0;
         for (int i = 0; i < powerUpsUsed.length; i++) powerUpsUsed[i] = 0;
@@ -1685,9 +1693,41 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private void performHeavyHammerSlam() {
+        // Cannot swing again while the hammer is flying through the air
+        if (flyingHammer != null) return;
+
         int idx = ThriveWeaponPack.getStatsIndex(ThriveLegendWeaponPack.WEAPON_HAMMER);
         if (idx >= 0 && idx < weaponShotsUsed.length) weaponShotsUsed[idx]++;
         playerSlashPhase = 1.0f;
+
+        // 11th kill swing (after 10 normal hammer kills): THROW THE FLYING HAMMER!
+        if (hammerThrowCharged) {
+            hammerThrowCharged = false;
+            ThriveLegendWeaponPack.hammerThrowCharged = false;
+            ThriveLegendWeaponPack.hammerInFlight = true;
+
+            Enemy nearest = null;
+            float bestD = Float.MAX_VALUE;
+            for (Enemy e : enemies) {
+                float d = (float) Math.hypot(e.x - playerX, e.y - playerY);
+                if (d < bestD) { bestD = d; nearest = e; }
+            }
+            float startX = playerX + (float) Math.cos(playerAngle) * (playerRadius * 1.2f);
+            float startY = playerY + (float) Math.sin(playerAngle) * (playerRadius * 1.2f);
+            float fallbackX = playerX + (float) Math.cos(playerAngle) * (360f * dp);
+            float fallbackY = playerY + (float) Math.sin(playerAngle) * (360f * dp);
+            if (nearest != null) {
+                playerAngle = (float) Math.atan2(nearest.y - playerY, nearest.x - playerX);
+            }
+            flyingHammer = new FlyingHammer(startX, startY, nearest, fallbackX, fallbackY);
+
+            vibrateForWeapon(ThriveLegendWeaponPack.WEAPON_HAMMER);
+            ThriveLegendWeaponPack.playWeaponSound(audioExecutor, musicEnabled, ThriveLegendWeaponPack.WEAPON_HAMMER, 0, lastSoundTimeMs);
+            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius - 12f * dp, "HAMMER THROW!", Color.parseColor("#FDE047")));
+            return;
+        }
+
+        // Normal Heavy Hammer Seismic Slam with Realistic Cracked Earth & Flying Mud Eruption
         screenShake = Math.max(screenShake, 12f * dp);
         vibrateForWeapon(ThriveLegendWeaponPack.WEAPON_HAMMER);
         ThriveLegendWeaponPack.playWeaponSound(audioExecutor, musicEnabled, ThriveLegendWeaponPack.WEAPON_HAMMER, 0, lastSoundTimeMs);
@@ -1697,24 +1737,74 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         float slamY = playerY + sin * (playerRadius * 2.2f);
         float slamRadius = getWeaponScopeDistance(ThriveLegendWeaponPack.WEAPON_HAMMER);
 
-        shockwaves.add(new Shockwave(slamX, slamY, slamRadius, Color.parseColor("#CBD5E1")));
-        shockwaves.add(new Shockwave(slamX, slamY, slamRadius * 0.6f, Color.parseColor("#F59E0B")));
-        createExplosion(slamX, slamY, Color.parseColor("#94A3B8"), 18);
+        spawnRealisticHammerImpact(slamX, slamY, slamRadius);
 
-        // Seismic crush + brief stun + massive knockback — crushes Close Assassins!
+        // Seismic crush + stun + knockback — crushes Close Assassins too!
         for (int i = enemies.size() - 1; i >= 0; i--) {
             Enemy e = enemies.get(i);
             float dx = e.x - slamX, dy = e.y - slamY, dist = (float) Math.hypot(dx, dy);
             if (dist <= slamRadius + e.radius) {
-                createExplosion(e.x, e.y, Color.parseColor("#F59E0B"), 10);
+                createExplosion(e.x, e.y, isSpaceMode ? Color.parseColor("#38BDF8") : Color.parseColor("#78350F"), 9);
                 floatingTexts.add(new FloatingText(e.x, e.y - e.radius, "CRUSH -145!", Color.parseColor("#E2E8F0")));
                 if (!isMultiplayer || isMpHost) {
                     float pdx = e.x - playerX, pdy = e.y - playerY, pDist = Math.max(1f, (float) Math.hypot(pdx, pdy));
                     e.x += (pdx / pDist) * 32f * dp; e.y += (pdy / pDist) * 32f * dp;
                     resolveEntityObstacleCollisions(false, e);
                 }
-                applyOrReportPlayerHit(i, e, 145f, 1);
+                if (applyOrReportPlayerHit(i, e, 145f, 1)) {
+                    registerHammerKill();
+                }
             }
+        }
+    }
+
+    private void registerHammerKill() {
+        if (hammerThrowCharged) return;
+        hammerKillCounter++;
+        if (hammerKillCounter >= 10) {
+            hammerKillCounter = 0;
+            hammerThrowCharged = true;
+            ThriveLegendWeaponPack.hammerThrowCharged = true;
+            shockwaves.add(new Shockwave(playerX, playerY, 82f * dp, Color.parseColor("#FACC15")));
+            createExplosion(playerX, playerY, Color.parseColor("#F59E0B"), 14);
+            floatingTexts.add(new FloatingText(playerX, playerY - playerRadius - 14f * dp, "FLYING HAMMER READY!", Color.parseColor("#FDE047")));
+            triggerVibration(55);
+            playBeep(ToneGenerator.TONE_PROP_ACK, 65);
+        }
+    }
+
+    private void spawnRealisticHammerImpact(float ix, float iy, float radius) {
+        // 1. Cracked-earth / mud-eruption crater on the ground
+        groundCraters.add(new GroundCrater(ix, iy, radius, isSpaceMode, isMoonlightMode));
+
+        // 2. Arcing 3D mud clods, broken rocks & torn grass/space debris bursting upward from the slam
+        int[] earthMudCols = isMoonlightMode
+                ? new int[]{ 0xFF1F1A17, 0xFF332922, 0xFF473A2F, 0xFF1E332A, 0xFF475569 }
+                : new int[]{ 0xFF3B2412, 0xFF54351C, 0xFF6B4423, 0xFF3F6212, 0xFF57534E };
+        int[] spaceDebrisCols = { 0xFF1E293B, 0xFF475569, 0xFF94A3B8, 0xFF38BDF8, 0xFFF59E0B };
+        int[] palette = isSpaceMode ? spaceDebrisCols : earthMudCols;
+
+        for (int i = 0; i < 34; i++) {
+            float a = (float) (Math.random() * Math.PI * 2);
+            float spd = (1.6f + (float) Math.random() * 5.6f) * dp;
+            float vz = (4.2f + (float) Math.random() * 5.2f) * dp;
+            float sz = (2.8f + (float) Math.random() * 4.8f) * dp;
+            int col = palette[i % palette.length];
+            mudClods.add(new MudClod(
+                    ix + (float) Math.cos(a) * (6f + (float) Math.random() * 14f) * dp,
+                    iy + (float) Math.sin(a) * (6f + (float) Math.random() * 14f) * dp,
+                    (float) Math.cos(a) * spd, (float) Math.sin(a) * spd,
+                    vz, sz, col, 38 + (int) (Math.random() * 24)));
+        }
+
+        // 3. Soft low billowing soil-dust mist puffs expanding around impact rim
+        int dustCol = isSpaceMode ? Color.parseColor("#64748B")
+                : (isMoonlightMode ? Color.parseColor("#334155") : Color.parseColor("#785A3C"));
+        for (int i = 0; i < 16; i++) {
+            float a = (float) (i * (Math.PI * 2 / 16.0) + Math.random() * 0.25);
+            float sp = (2.8f + (float) Math.random() * 3.2f) * dp;
+            particles.add(new Particle(ix + (float) Math.cos(a) * 14f * dp, iy + (float) Math.sin(a) * 14f * dp,
+                    (float) Math.cos(a) * sp, (float) Math.sin(a) * sp, (6.5f + (float) Math.random() * 4.5f) * dp, dustCol, 22));
         }
     }
 
@@ -3510,6 +3600,10 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                         int gainedKills = rp.kills - killsThisGame;
                         for (int gk = 0; gk < gainedKills; gk++) registerScytheKill();
                     }
+                    else if (rp.kills > killsThisGame && currentWeapon == ThriveLegendWeaponPack.WEAPON_HAMMER && flyingHammer == null) {
+                        int gainedKills = rp.kills - killsThisGame;
+                        for (int gk = 0; gk < gainedKills; gk++) registerHammerKill();
+                    }
                     killsThisGame = rp.kills;
                     float newHp = Float.parseFloat(f[5]);
                     if (newHp < playerHP - 1f && !mpLocalDead) { screenShake = Math.max(screenShake, 7f * dp); triggerVibration(30); }
@@ -4261,6 +4355,99 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         for (int i = particles.size() - 1; i >= 0; i--) { Particle p = particles.get(i); p.x += p.dx; p.y += p.dy; p.dx *= 0.92f; p.dy *= 0.92f; if (--p.life <= 0) particles.remove(i); }
         for (int i = shockwaves.size() - 1; i >= 0; i--) { Shockwave sw = shockwaves.get(i); sw.currentRadius += (sw.maxRadius - sw.currentRadius) * 0.25f; sw.alpha -= 14; if (sw.alpha <= 0) shockwaves.remove(i); }
         for (int i = healPlusEffects.size() - 1; i >= 0; i--) { HealPlus hp = healPlusEffects.get(i); hp.x += hp.dx; hp.y += hp.dy; if (--hp.life <= 0) healPlusEffects.remove(i); }
+        // Update cracked-earth craters & 3D ballistic mud/debris clods
+        for (int i = groundCraters.size() - 1; i >= 0; i--) {
+            GroundCrater gc = groundCraters.get(i);
+            if (gc.expand < 1f) gc.expand = Math.min(1f, gc.expand + 0.16f);
+            if (--gc.life <= 0) groundCraters.remove(i);
+        }
+        for (int i = mudClods.size() - 1; i >= 0; i--) {
+            MudClod mc = mudClods.get(i);
+            mc.x += mc.dx; mc.y += mc.dy;
+            mc.z += mc.vz;
+            if (mc.z > 0f) {
+                mc.vz -= 0.44f * dp;
+                mc.rot += mc.rotSpd;
+            } else {
+                mc.z = 0f;
+                if (Math.abs(mc.vz) > 1.4f * dp) {
+                    mc.vz = -mc.vz * 0.28f;
+                    mc.dx *= 0.45f; mc.dy *= 0.45f;
+                } else {
+                    mc.vz = 0f; mc.dx *= 0.65f; mc.dy *= 0.65f;
+                }
+            }
+            if (--mc.life <= 0) mudClods.remove(i);
+        }
+
+        // Update Charged Flying Hammer (seeks nearest enemy, kills on impact, then returns to player's hand)
+        if (flyingHammer != null) {
+            flyingHammer.life--;
+            flyingHammer.spinDeg = (flyingHammer.spinDeg + 30f) % 360f;
+
+            // Golden trail sparks while flying
+            if (flyingHammer.life % 2 == 0) {
+                particles.add(new Particle(flyingHammer.x, flyingHammer.y,
+                        (float) ((Math.random() - 0.5) * 1.8f * dp), (float) ((Math.random() - 0.5) * 1.8f * dp),
+                        3.6f * dp, Color.parseColor("#FACC15"), 10));
+            }
+
+            if (!flyingHammer.returning) {
+                // Re-acquire nearest enemy if original target already died
+                if (flyingHammer.targetEnemy == null || !enemies.contains(flyingHammer.targetEnemy)) {
+                    Enemy nextNearest = null; float bestD = Float.MAX_VALUE;
+                    for (Enemy e : enemies) {
+                        float d = (float) Math.hypot(e.x - flyingHammer.x, e.y - flyingHammer.y);
+                        if (d < bestD) { bestD = d; nextNearest = e; }
+                    }
+                    flyingHammer.targetEnemy = nextNearest;
+                }
+                float tx = (flyingHammer.targetEnemy != null) ? flyingHammer.targetEnemy.x : flyingHammer.destX;
+                float ty = (flyingHammer.targetEnemy != null) ? flyingHammer.targetEnemy.y : flyingHammer.destY;
+                float dx = tx - flyingHammer.x, dy = ty - flyingHammer.y;
+                float dist = (float) Math.hypot(dx, dy);
+                float flySpd = 21.5f * dp;
+
+                if (dist <= flySpd + (flyingHammer.targetEnemy != null ? flyingHammer.targetEnemy.radius : 12f * dp)) {
+                    flyingHammer.x = tx; flyingHammer.y = ty;
+                    spawnRealisticHammerImpact(tx, ty, 132f * dp);
+                    screenShake = Math.max(screenShake, 15f * dp);
+                    triggerVibration(75);
+                    playSynthesizedWeaponSound(99, 0);
+
+                    if (flyingHammer.targetEnemy != null) {
+                        int eIdx = enemies.indexOf(flyingHammer.targetEnemy);
+                        if (eIdx >= 0) {
+                            Enemy victim = flyingHammer.targetEnemy;
+                            float lethalDmg = Math.max(victim.hp + 50f, 500f);
+                            floatingTexts.add(new FloatingText(victim.x, victim.y - victim.radius, "SMASHED!", Color.parseColor("#FDE047")));
+                            // Kills nearest enemy without incrementing hammerKillCounter (preserves exact 10-enemy gap)
+                            applyOrReportPlayerHit(eIdx, victim, lethalDmg, 1);
+                        }
+                    }
+                    // Immediately return to player's hand
+                    flyingHammer.returning = true;
+                } else if (dist > 0.01f) {
+                    flyingHammer.x += (dx / dist) * flySpd;
+                    flyingHammer.y += (dy / dist) * flySpd;
+                }
+            } else {
+                // Return flight homing directly back to player's live hand position
+                float dx = playerX - flyingHammer.x, dy = playerY - flyingHammer.y;
+                float dist = (float) Math.hypot(dx, dy);
+                float retSpd = 23.5f * dp;
+                if (dist <= playerRadius + 18f * dp || flyingHammer.life <= 0) {
+                    flyingHammer = null;
+                    ThriveLegendWeaponPack.hammerInFlight = false;
+                    createExplosion(playerX, playerY, Color.parseColor("#FDE047"), 8);
+                    triggerVibration(25);
+                    playBeep(ToneGenerator.TONE_PROP_ACK, 30);
+                } else {
+                    flyingHammer.x += (dx / dist) * retSpd;
+                    flyingHammer.y += (dy / dist) * retSpd;
+                }
+            }
+        }
         if (isPlayerFemale) {
             playerHairChain.update(playerX, playerY, playerAngle, playerRadius, starPhase, isSpaceMode);
         }
@@ -4333,6 +4520,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             canvas.restore();
         }
         paint.setAlpha(255);
+        drawGroundCraters(canvas);
 
         if (playing && !gameOver && !(isMultiplayer && mpLocalDead) && !isCapturingSnapshot && aimPointerId != -1) drawWeaponScopeSight(canvas);
 
@@ -4516,6 +4704,11 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             canvas.drawRect(hp.x - thick, hp.y - arm, hp.x + thick, hp.y + arm, paint);
         }
         paint.setAlpha(255);
+        drawMudClods(canvas);
+        if (flyingHammer != null) {
+            ThriveLegendWeaponPack.drawFlyingWarHammer(canvas, flyingHammer.x, flyingHammer.y,
+                    playerRadius, dp, flyingHammer.spinDeg, starPhase, paint, strokePaint, tempPath, tempRect);
+        }
 
         Typeface bloomTypeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC);
         Paint strokePaintFT = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -4681,6 +4874,119 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
             paint.setColor(Color.parseColor("#EF4444")); canvas.drawCircle(5f * dp, -25f * dp, 2.5f * dp, paint);
         }
         canvas.restore();
+    }
+
+    private void drawGroundCraters(Canvas canvas) {
+        for (GroundCrater gc : groundCraters) {
+            float fade = Math.min(1f, gc.life / 26f);
+            float rad = gc.radius * gc.expand;
+            int baseAlpha = (int) (255 * fade);
+
+            // 1. Expanding seismic dust / earth-wave ring (soft realistic shockwave)
+            if (gc.life > gc.maxLife - 24) {
+                float waveT = (gc.maxLife - gc.life) / 24f;
+                float waveR = gc.radius * (0.28f + waveT * 0.96f);
+                int wAlpha = (int) ((1f - waveT) * 145);
+                strokePaint.setStyle(Paint.Style.STROKE);
+                strokePaint.setColor(gc.spaceMode ? Color.argb(wAlpha, 148, 163, 184)
+                        : (gc.nightMode ? Color.argb(wAlpha, 71, 85, 105) : Color.argb(wAlpha, 120, 90, 56)));
+                strokePaint.setStrokeWidth((12f * (1f - waveT) + 2f) * dp);
+                canvas.drawCircle(gc.x, gc.y, waveR, strokePaint);
+            }
+
+            // 2. Sunken dark mud / scorched earth crater core
+            float coreR = rad * 0.44f;
+            paint.setStyle(Paint.Style.FILL);
+            int pitCol = gc.spaceMode ? Color.argb((int) (185 * fade), 8, 12, 22)
+                    : (gc.nightMode ? Color.argb((int) (195 * fade), 20, 14, 10) : Color.argb((int) (190 * fade), 46, 28, 14));
+            int rimCol = gc.spaceMode ? Color.argb((int) (115 * fade), 51, 65, 85)
+                    : (gc.nightMode ? Color.argb((int) (125 * fade), 44, 34, 24) : Color.argb((int) (135 * fade), 92, 62, 32));
+            paint.setShader(new RadialGradient(gc.x, gc.y, Math.max(1f, coreR * 1.45f),
+                    new int[]{pitCol, rimCol, Color.TRANSPARENT}, new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(gc.x, gc.y, coreR * 1.45f, paint);
+            paint.setShader(null);
+
+            // 3. Upturned uneven mud/dirt clod ridge ring around the impact hole
+            paint.setColor(gc.spaceMode ? 0xFF334155 : (gc.nightMode ? 0xFF33261C : 0xFF5C3A1E));
+            paint.setAlpha((int) (205 * fade));
+            for (int k = 0; k < gc.crackAngles.length; k++) {
+                float a = gc.crackAngles[k] + 0.26f;
+                float dist = coreR * (0.72f + (k % 3) * 0.16f);
+                float rx = gc.x + (float) Math.cos(a) * dist;
+                float ry = gc.y + (float) Math.sin(a) * dist;
+                float clodR = (4.0f + (k % 3) * 2.2f) * dp * gc.expand;
+                canvas.drawOval(rx - clodR, ry - clodR * 0.72f, rx + clodR, ry + clodR * 0.72f, paint);
+            }
+
+            // 4. Jagged forked ground fault-line fissures radiating outward from center
+            int fissureDark = gc.spaceMode ? 0xFF020617 : 0xFF1F1208;
+            int fissureRim  = gc.spaceMode ? 0xFF38BDF8 : (gc.nightMode ? 0xFF4B3A2C : 0xFF8C6239);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            for (int k = 0; k < gc.crackAngles.length; k++) {
+                float a = gc.crackAngles[k];
+                float len = rad * gc.crackLens[k];
+                float midDist = len * 0.52f;
+                float midAng = a + gc.crackBends[k];
+                float mx = gc.x + (float) Math.cos(midAng) * midDist;
+                float my = gc.y + (float) Math.sin(midAng) * midDist;
+                float ex = gc.x + (float) Math.cos(a) * len;
+                float ey = gc.y + (float) Math.sin(a) * len;
+
+                tempPath.reset();
+                tempPath.moveTo(gc.x, gc.y);
+                tempPath.lineTo(mx, my);
+                tempPath.lineTo(ex, ey);
+
+                // Upturned dirt/plasma lip along fissure edge
+                strokePaint.setColor(fissureRim);
+                strokePaint.setAlpha((int) (145 * fade));
+                strokePaint.setStrokeWidth(3.6f * dp);
+                canvas.drawPath(tempPath, strokePaint);
+
+                // Deep dark fracture crack inside
+                strokePaint.setColor(fissureDark);
+                strokePaint.setAlpha((int) (235 * fade));
+                strokePaint.setStrokeWidth(1.8f * dp);
+                canvas.drawPath(tempPath, strokePaint);
+
+                // Small forked side crack off the midpoint
+                float forkAng = midAng + (k % 2 == 0 ? 0.52f : -0.52f);
+                float fx = mx + (float) Math.cos(forkAng) * (len * 0.34f);
+                float fy = my + (float) Math.sin(forkAng) * (len * 0.34f);
+                strokePaint.setStrokeWidth(1.2f * dp);
+                canvas.drawLine(mx, my, fx, fy, strokePaint);
+            }
+        }
+        paint.setAlpha(255);
+        strokePaint.setAlpha(255);
+    }
+
+    private void drawMudClods(Canvas canvas) {
+        paint.setStyle(Paint.Style.FILL);
+        for (MudClod mc : mudClods) {
+            int alpha = Math.min(255, mc.life * 10);
+            // Ground shadow directly beneath the flying mud chunk
+            paint.setColor(Color.BLACK);
+            paint.setAlpha((int) (alpha * 0.32f));
+            canvas.drawOval(mc.x - mc.size * 0.9f, mc.y - mc.size * 0.55f,
+                    mc.x + mc.size * 0.9f, mc.y + mc.size * 0.55f, paint);
+
+            // Actual elevated mud/rock clod shifted upward by pseudo-height mc.z
+            float scale = 1f + Math.min(0.45f, mc.z / (38f * dp));
+            canvas.save();
+            canvas.translate(mc.x, mc.y - mc.z);
+            canvas.rotate(mc.rot);
+            paint.setColor(mc.color);
+            paint.setAlpha(alpha);
+            float rx = mc.size * scale, ry = mc.size * 0.72f * scale;
+            tempRect.set(-rx, -ry, rx, ry);
+            canvas.drawRoundRect(tempRect, ry * 0.65f, ry * 0.65f, paint);
+            // Subtle sunlit edge speck
+            paint.setColor(Color.argb((int) (alpha * 0.28f), 255, 245, 225));
+            canvas.drawOval(-rx * 0.55f, -ry * 0.65f, rx * 0.35f, 0f, paint);
+            canvas.restore();
+        }
+        paint.setAlpha(255);
     }
 
     private void drawSunnyMeadowGlades(Canvas canvas) {
@@ -5730,6 +6036,42 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         int life, maxLife;
         HealPlus(float x, float y, float dx, float dy, float size, int life) {
             this.x = x; this.y = y; this.dx = dx; this.dy = dy; this.size = size; this.life = life; this.maxLife = life;
+        }
+    }
+    private static class GroundCrater {
+        final float x, y, radius;
+        final boolean spaceMode, nightMode;
+        final float[] crackAngles = new float[9], crackLens = new float[9], crackBends = new float[9];
+        float expand = 0.22f;
+        int life = 84, maxLife = 84;
+        GroundCrater(float x, float y, float r, boolean space, boolean night) {
+            this.x = x; this.y = y; this.radius = r; this.spaceMode = space; this.nightMode = night;
+            for (int i = 0; i < crackAngles.length; i++) {
+                crackAngles[i] = (float) (i * (Math.PI * 2.0 / crackAngles.length) + (Math.random() - 0.5) * 0.45);
+                crackLens[i] = 0.58f + (float) Math.random() * 0.42f;
+                crackBends[i] = (float) ((Math.random() - 0.5) * 0.46);
+            }
+        }
+    }
+
+    private static class MudClod {
+        float x, y, dx, dy, z = 2f, vz, size, rot, rotSpd;
+        int color, life;
+        MudClod(float x, float y, float dx, float dy, float vz, float size, int color, int life) {
+            this.x = x; this.y = y; this.dx = dx; this.dy = dy; this.vz = vz;
+            this.size = size; this.color = color; this.life = life;
+            this.rot = (float) (Math.random() * 360f);
+            this.rotSpd = (float) ((Math.random() - 0.5) * 26f);
+        }
+    }
+
+    private static class FlyingHammer {
+        float x, y, destX, destY, spinDeg = 0f;
+        Enemy targetEnemy;
+        boolean returning = false;
+        int life = 180;
+        FlyingHammer(float x, float y, Enemy target, float destX, float destY) {
+            this.x = x; this.y = y; this.targetEnemy = target; this.destX = destX; this.destY = destY;
         }
     }
 }
