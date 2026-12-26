@@ -1774,22 +1774,47 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     }
 
     private void spawnRealisticHammerImpact(float ix, float iy, float radius) {
-        // 1. Cracked-earth / mud-eruption crater on the ground
-        groundCraters.add(new GroundCrater(ix, iy, radius, isSpaceMode, isMoonlightMode));
+        // SPACE MODE: Release expanding Gravity Waves + cosmic energy sparks (zero mud/ground cracks)
+        if (isSpaceMode) {
+            GroundCrater gw = new GroundCrater(ix, iy, radius, true, false);
+            gw.life = 48;
+            gw.maxLife = 48;
+            groundCraters.add(gw);
 
-        // 2. Arcing 3D mud clods, broken rocks & torn grass/space debris bursting upward from the slam
+            int[] waveSparkCols = {
+                    Color.parseColor("#38BDF8"), Color.parseColor("#818CF8"),
+                    Color.parseColor("#C084FC"), Color.parseColor("#E0F2FE")
+            };
+            for (int i = 0; i < 24; i++) {
+                float a = (float) (i * (Math.PI * 2.0 / 24.0) + (Math.random() - 0.5) * 0.22);
+                float spd = (2.8f + (float) Math.random() * 5.2f) * dp;
+                // Add slight tangential swirl to mimic spacetime frame-dragging
+                float vx = (float) (Math.cos(a) * spd - Math.sin(a) * spd * 0.25f);
+                float vy = (float) (Math.sin(a) * spd + Math.cos(a) * spd * 0.25f);
+                particles.add(new Particle(
+                        ix + (float) Math.cos(a) * 10f * dp,
+                        iy + (float) Math.sin(a) * 10f * dp,
+                        vx, vy,
+                        (2.2f + (float) Math.random() * 2.6f) * dp,
+                        waveSparkCols[i % waveSparkCols.length],
+                        20 + (int) (Math.random() * 14)));
+            }
+            return;
+        }
+
+        // LIGHT & DARK MODES: Cracked-earth crater + 3D arcing mud & soil dust (unchanged)
+        groundCraters.add(new GroundCrater(ix, iy, radius, false, isMoonlightMode));
+
         int[] earthMudCols = isMoonlightMode
                 ? new int[]{ 0xFF1F1A17, 0xFF332922, 0xFF473A2F, 0xFF1E332A, 0xFF475569 }
                 : new int[]{ 0xFF3B2412, 0xFF54351C, 0xFF6B4423, 0xFF3F6212, 0xFF57534E };
-        int[] spaceDebrisCols = { 0xFF1E293B, 0xFF475569, 0xFF94A3B8, 0xFF38BDF8, 0xFFF59E0B };
-        int[] palette = isSpaceMode ? spaceDebrisCols : earthMudCols;
 
         for (int i = 0; i < 34; i++) {
             float a = (float) (Math.random() * Math.PI * 2);
             float spd = (1.6f + (float) Math.random() * 5.6f) * dp;
             float vz = (4.2f + (float) Math.random() * 5.2f) * dp;
             float sz = (2.8f + (float) Math.random() * 4.8f) * dp;
-            int col = palette[i % palette.length];
+            int col = earthMudCols[i % earthMudCols.length];
             mudClods.add(new MudClod(
                     ix + (float) Math.cos(a) * (6f + (float) Math.random() * 14f) * dp,
                     iy + (float) Math.sin(a) * (6f + (float) Math.random() * 14f) * dp,
@@ -1797,9 +1822,7 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
                     vz, sz, col, 38 + (int) (Math.random() * 24)));
         }
 
-        // 3. Soft low billowing soil-dust mist puffs expanding around impact rim
-        int dustCol = isSpaceMode ? Color.parseColor("#64748B")
-                : (isMoonlightMode ? Color.parseColor("#334155") : Color.parseColor("#785A3C"));
+        int dustCol = isMoonlightMode ? Color.parseColor("#334155") : Color.parseColor("#785A3C");
         for (int i = 0; i < 16; i++) {
             float a = (float) (i * (Math.PI * 2 / 16.0) + Math.random() * 0.25);
             float sp = (2.8f + (float) Math.random() * 3.2f) * dp;
@@ -4876,115 +4899,354 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
         canvas.restore();
     }
 
+    private void drawSpaceGravityWave(Canvas canvas, GroundCrater gc) {
+        float t = 1f - (gc.life / (float) Math.max(1, gc.maxLife)); // 0.0 -> 1.0 wave progression
+        float globalFade = Math.max(0f, Math.min(1f, 1f - t));
+        float maxR = Math.max(10f, gc.radius * 1.50f);
+
+        // 1. Gravitational Lensing Singularity Flash + Einstein Ring at impact center
+        if (t < 0.48f) {
+            float ft = t / 0.48f;
+            float coreFade = (1f - ft) * (1f - ft);
+            float lensR = Math.max(2f, gc.radius * (0.20f + ft * 0.46f));
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new RadialGradient(gc.x, gc.y, lensR,
+                    new int[]{
+                            Color.argb((int) (185 * coreFade), 3, 5, 16),
+                            Color.argb((int) (135 * coreFade), 30, 27, 75),
+                            Color.argb((int) (215 * coreFade), 56, 189, 248),
+                            Color.argb((int) (95 * coreFade), 168, 85, 247),
+                            Color.TRANSPARENT
+                    },
+                    new float[]{0f, 0.36f, 0.62f, 0.80f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(gc.x, gc.y, lensR, paint);
+            paint.setShader(null);
+
+            // Sharp white-cyan Einstein Ring lensing rim
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setColor(Color.argb((int) (220 * coreFade), 224, 242, 254));
+            strokePaint.setStrokeWidth((2.4f * coreFade + 0.8f) * dp);
+            canvas.drawCircle(gc.x, gc.y, lensR * 0.60f, strokePaint);
+        }
+
+        // 2. Subtle Warped Spacetime Distortion Filaments curving outward with the wave
+        float meshR = maxR * (0.24f + t * 0.82f);
+        float twist = 0.24f * (1f - t);
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setColor(Color.argb((int) (68 * globalFade), 129, 140, 248));
+        strokePaint.setStrokeWidth(1.15f * dp);
+        for (int i = 0; i < 8; i++) {
+            float baseA = (float) (i * (Math.PI * 0.25) + starPhase * 0.35f);
+            float midA = baseA + twist;
+            float r0 = meshR * 0.22f, r1 = meshR * 0.62f, r2 = meshR;
+            tempPath.reset();
+            tempPath.moveTo(gc.x + (float) Math.cos(baseA) * r0, gc.y + (float) Math.sin(baseA) * r0);
+            tempPath.quadTo(gc.x + (float) Math.cos(midA) * r1, gc.y + (float) Math.sin(midA) * r1,
+                    gc.x + (float) Math.cos(baseA) * r2, gc.y + (float) Math.sin(baseA) * r2);
+            canvas.drawPath(tempPath, strokePaint);
+        }
+
+        // 3. Three Staggered Oscillating Gravitational Wavefronts (Primary, Secondary, Echo)
+        final int segs = 36;
+        for (int w = 0; w < 3; w++) {
+            float delay = w * 0.16f;
+            if (t <= delay) continue;
+            float wt = Math.min(1f, (t - delay) / (1f - delay));
+            float ease = 1f - (1f - wt) * (1f - wt);
+            float rWave = Math.max(4f, gc.radius * (0.16f + ease * 1.38f));
+            float wFade = (1f - wt) * (1f - wt * 0.35f) * (w == 0 ? 1.0f : (w == 1 ? 0.78f : 0.56f));
+            float wobbleAmp = (3.4f * dp) * (1f - wt);
+
+            // Harmonic oscillating wave ring (feels like a real spacetime ripple)
+            tempPath.reset();
+            for (int s = 0; s <= segs; s++) {
+                float a = (float) (s * (Math.PI * 2.0 / segs));
+                float rMod = rWave + (float) Math.sin(a * 6f + starPhase * 4.2f + w * 2.1f) * wobbleAmp;
+                float px = gc.x + (float) Math.cos(a) * rMod;
+                float py = gc.y + (float) Math.sin(a) * rMod;
+                if (s == 0) tempPath.moveTo(px, py); else tempPath.lineTo(px, py);
+            }
+            tempPath.close();
+
+            // Outer soft violet-indigo distortion trough
+            strokePaint.setColor(w == 1 ? 0xFF6366F1 : 0xFF7C3AED);
+            strokePaint.setAlpha((int) (85 * wFade));
+            strokePaint.setStrokeWidth((13f * (1f - wt) + 3.5f) * dp);
+            canvas.drawPath(tempPath, strokePaint);
+
+            // Mid electric cyan gravitational wavefront
+            strokePaint.setColor(0xFF38BDF8);
+            strokePaint.setAlpha((int) (200 * wFade));
+            strokePaint.setStrokeWidth((4.6f * (1f - wt) + 1.5f) * dp);
+            canvas.drawPath(tempPath, strokePaint);
+
+            // Inner razor-bright interference crest
+            strokePaint.setColor(0xFFE0F2FE);
+            strokePaint.setAlpha((int) (235 * wFade));
+            strokePaint.setStrokeWidth((1.7f * (1f - wt) + 0.6f) * dp);
+            canvas.drawPath(tempPath, strokePaint);
+
+            // 4. Lensing shear arcs rotating softly along the lead wavefront
+            if (w == 0) {
+                float arcR = rWave * 1.06f;
+                tempRect.set(gc.x - arcR, gc.y - arcR, gc.x + arcR, gc.y + arcR);
+                strokePaint.setColor(0xFFC084FC);
+                strokePaint.setAlpha((int) (145 * wFade));
+                strokePaint.setStrokeWidth(2.2f * dp);
+                float rotDeg = (starPhase * 42f) % 360f;
+                for (int k = 0; k < 4; k++) {
+                    canvas.drawArc(tempRect, rotDeg + k * 90f, 34f, false, strokePaint);
+                }
+            }
+        }
+
+        paint.setShader(null);
+        paint.setAlpha(255);
+        strokePaint.setAlpha(255);
+    }
+
     private void drawGroundCraters(Canvas canvas) {
         for (GroundCrater gc : groundCraters) {
-            float fade = Math.min(1f, gc.life / 26f);
-            float rad = gc.radius * gc.expand;
-            int baseAlpha = (int) (255 * fade);
+            if (gc.spaceMode) { drawSpaceGravityWave(canvas, gc); continue; }
+            float fade = Math.min(1f, gc.life / 28f);
+            float sc = gc.expand;
 
-            // 1. Expanding seismic dust / earth-wave ring (soft realistic shockwave)
-            if (gc.life > gc.maxLife - 24) {
-                float waveT = (gc.maxLife - gc.life) / 24f;
-                float waveR = gc.radius * (0.28f + waveT * 0.96f);
-                int wAlpha = (int) ((1f - waveT) * 145);
+            // Theme-matched ground palettes so the crater looks carved INTO the real terrain
+            int turfTopCol, turfShadowCol, soilOuterCol, soilMidCol, pitDeepCol, bevelLitCol, energySeamCol;
+            if (gc.spaceMode) {
+                turfTopCol    = 0xFF141C2E;
+                turfShadowCol = 0xFF060912;
+                soilOuterCol  = 0xFF283548;
+                soilMidCol    = 0xFF0E1525;
+                pitDeepCol    = 0xFF02040A;
+                bevelLitCol   = 0xFF475569;
+                energySeamCol = 0xFF38BDF8;
+            } else if (gc.nightMode) {
+                turfTopCol    = 0xFF122B40;
+                turfShadowCol = 0xFF07131E;
+                soilOuterCol  = 0xFF2B221B;
+                soilMidCol    = 0xFF1A1410;
+                pitDeepCol    = 0xFF0A0807;
+                bevelLitCol   = 0xFF3B5A73;
+                energySeamCol = 0xFF000000;
+            } else {
+                turfTopCol    = 0xFF5D9647;
+                turfShadowCol = 0xFF2E4D24;
+                soilOuterCol  = 0xFF6B4B2B;
+                soilMidCol    = 0xFF4A301A;
+                pitDeepCol    = 0xFF211309;
+                bevelLitCol   = 0xFF9C7648;
+                energySeamCol = 0xFF000000;
+            }
+
+            // 1. Fast soft seismic dust-wave ripple right on impact
+            if (gc.life > gc.maxLife - 20) {
+                float wt = (gc.maxLife - gc.life) / 20f;
+                float waveR = gc.radius * (0.30f + wt * 0.92f);
+                int wAlpha = (int) ((1f - wt) * 110);
                 strokePaint.setStyle(Paint.Style.STROKE);
                 strokePaint.setColor(gc.spaceMode ? Color.argb(wAlpha, 148, 163, 184)
-                        : (gc.nightMode ? Color.argb(wAlpha, 71, 85, 105) : Color.argb(wAlpha, 120, 90, 56)));
-                strokePaint.setStrokeWidth((12f * (1f - waveT) + 2f) * dp);
+                        : (gc.nightMode ? Color.argb(wAlpha, 64, 96, 128) : Color.argb(wAlpha, 140, 114, 78)));
+                strokePaint.setStrokeWidth((9f * (1f - wt) + 1.5f) * dp);
                 canvas.drawCircle(gc.x, gc.y, waveR, strokePaint);
             }
 
-            // 2. Sunken dark mud / scorched earth crater core
-            float coreR = rad * 0.44f;
+            // 2. Soft scattered dirt / turf-bruise halo blending seamlessly into surrounding grass
             paint.setStyle(Paint.Style.FILL);
-            int pitCol = gc.spaceMode ? Color.argb((int) (185 * fade), 8, 12, 22)
-                    : (gc.nightMode ? Color.argb((int) (195 * fade), 20, 14, 10) : Color.argb((int) (190 * fade), 46, 28, 14));
-            int rimCol = gc.spaceMode ? Color.argb((int) (115 * fade), 51, 65, 85)
-                    : (gc.nightMode ? Color.argb((int) (125 * fade), 44, 34, 24) : Color.argb((int) (135 * fade), 92, 62, 32));
-            paint.setShader(new RadialGradient(gc.x, gc.y, Math.max(1f, coreR * 1.45f),
-                    new int[]{pitCol, rimCol, Color.TRANSPARENT}, new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawCircle(gc.x, gc.y, coreR * 1.45f, paint);
+            float haloR = Math.max(1f, gc.radius * 0.88f * sc);
+            paint.setShader(new RadialGradient(gc.x, gc.y, haloR,
+                    new int[]{Color.argb((int) (145 * fade), Color.red(soilMidCol), Color.green(soilMidCol), Color.blue(soilMidCol)),
+                            Color.argb((int) (65 * fade), Color.red(soilOuterCol), Color.green(soilOuterCol), Color.blue(soilOuterCol)),
+                            Color.TRANSPARENT},
+                    new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(gc.x, gc.y, haloR, paint);
             paint.setShader(null);
 
-            // 3. Upturned uneven mud/dirt clod ridge ring around the impact hole
-            paint.setColor(gc.spaceMode ? 0xFF334155 : (gc.nightMode ? 0xFF33261C : 0xFF5C3A1E));
-            paint.setAlpha((int) (205 * fade));
-            for (int k = 0; k < gc.crackAngles.length; k++) {
-                float a = gc.crackAngles[k] + 0.26f;
-                float dist = coreR * (0.72f + (k % 3) * 0.16f);
-                float rx = gc.x + (float) Math.cos(a) * dist;
-                float ry = gc.y + (float) Math.sin(a) * dist;
-                float clodR = (4.0f + (k % 3) * 2.2f) * dp * gc.expand;
-                canvas.drawOval(rx - clodR, ry - clodR * 0.72f, rx + clodR, ry + clodR * 0.72f, paint);
+            // 3. Real Tapered Jagged Ground Fissures (carved crevices starting from crater rim, NOT center dot!)
+            for (int k = 0; k < gc.crackCount; k++) {
+                float baseHW = gc.crackBaseW[k] * dp * sc;
+
+                // 3A. Subtle sunlit/upturned earth lip along the lower-right side of the fissure
+                buildTaperedCrackPath(tempPath, gc.x + 1.1f * dp, gc.y + 1.1f * dp,
+                        gc.crackX[k], gc.crackY[k], sc, baseHW * 1.18f);
+                paint.setColor(bevelLitCol);
+                paint.setAlpha((int) (135 * fade));
+                canvas.drawPath(tempPath, paint);
+
+                // 3B. Exposed torn-soil rim lining the crack walls
+                buildTaperedCrackPath(tempPath, gc.x, gc.y, gc.crackX[k], gc.crackY[k], sc, baseHW * 1.25f);
+                paint.setColor(soilOuterCol);
+                paint.setAlpha((int) (195 * fade));
+                canvas.drawPath(tempPath, paint);
+
+                // 3C. Deep sunken dark fracture crevice inside the crack
+                buildTaperedCrackPath(tempPath, gc.x, gc.y, gc.crackX[k], gc.crackY[k], sc, baseHW * 0.72f);
+                paint.setColor(pitDeepCol);
+                paint.setAlpha((int) (240 * fade));
+                canvas.drawPath(tempPath, paint);
+
+                if (gc.spaceMode) {
+                    buildTaperedCrackPath(tempPath, gc.x, gc.y, gc.crackX[k], gc.crackY[k], sc, baseHW * 0.28f);
+                    paint.setColor(energySeamCol);
+                    paint.setAlpha((int) (155 * fade));
+                    canvas.drawPath(tempPath, paint);
+                }
+
+                // 3D. Secondary branching micro-fissure splitting off cleanly at a natural fracture angle
+                if (gc.hasBranch[k]) {
+                    float brW = baseHW * 0.52f;
+                    buildTaperedCrackPath(tempPath, gc.x + 0.7f * dp, gc.y + 0.7f * dp,
+                            gc.branchX[k], gc.branchY[k], sc, brW * 1.15f);
+                    paint.setColor(bevelLitCol);
+                    paint.setAlpha((int) (110 * fade));
+                    canvas.drawPath(tempPath, paint);
+
+                    buildTaperedCrackPath(tempPath, gc.x, gc.y, gc.branchX[k], gc.branchY[k], sc, brW);
+                    paint.setColor(pitDeepCol);
+                    paint.setAlpha((int) (220 * fade));
+                    canvas.drawPath(tempPath, paint);
+                }
+
+                // 3E. Concentric slab cross-fracture linking neighboring cracks into realistic broken earth plates
+                if (gc.hasCross[k]) {
+                    float crW = baseHW * 0.44f;
+                    buildTaperedCrackPath(tempPath, gc.x, gc.y, gc.crossX[k], gc.crossY[k], sc, crW);
+                    paint.setColor(pitDeepCol);
+                    paint.setAlpha((int) (200 * fade));
+                    canvas.drawPath(tempPath, paint);
+                }
             }
 
-            // 4. Jagged forked ground fault-line fissures radiating outward from center
-            int fissureDark = gc.spaceMode ? 0xFF020617 : 0xFF1F1208;
-            int fissureRim  = gc.spaceMode ? 0xFF38BDF8 : (gc.nightMode ? 0xFF4B3A2C : 0xFF8C6239);
-            strokePaint.setStyle(Paint.Style.STROKE);
-            for (int k = 0; k < gc.crackAngles.length; k++) {
-                float a = gc.crackAngles[k];
-                float len = rad * gc.crackLens[k];
-                float midDist = len * 0.52f;
-                float midAng = a + gc.crackBends[k];
-                float mx = gc.x + (float) Math.cos(midAng) * midDist;
-                float my = gc.y + (float) Math.sin(midAng) * midDist;
-                float ex = gc.x + (float) Math.cos(a) * len;
-                float ey = gc.y + (float) Math.sin(a) * len;
+            // 4. Irregular Sunken Impact Crater Basin with Real 3D Directional Wall Lighting
+            // (Top-left light source -> top-left inner wall is in shadow, bottom-right inner wall catches light!)
+            tempPath.reset();
+            for (int v = 0; v < gc.rimX.length; v++) {
+                float px = gc.x + gc.rimX[v] * sc, py = gc.y + gc.rimY[v] * sc;
+                if (v == 0) tempPath.moveTo(px, py); else tempPath.lineTo(px, py);
+            }
+            tempPath.close();
 
-                tempPath.reset();
-                tempPath.moveTo(gc.x, gc.y);
-                tempPath.lineTo(mx, my);
-                tempPath.lineTo(ex, ey);
+            // Outer upturned soil berm ring
+            paint.setColor(soilOuterCol);
+            paint.setAlpha((int) (215 * fade));
+            canvas.drawPath(tempPath, paint);
 
-                // Upturned dirt/plasma lip along fissure edge
-                strokePaint.setColor(fissureRim);
-                strokePaint.setAlpha((int) (145 * fade));
-                strokePaint.setStrokeWidth(3.6f * dp);
-                canvas.drawPath(tempPath, strokePaint);
+            // Inner sunken crater wall with 3D shadow-to-lit gradient
+            tempPath.reset();
+            for (int v = 0; v < gc.rimX.length; v++) {
+                float px = gc.x + gc.rimX[v] * 0.80f * sc, py = gc.y + gc.rimY[v] * 0.80f * sc;
+                if (v == 0) tempPath.moveTo(px, py); else tempPath.lineTo(px, py);
+            }
+            tempPath.close();
+            float rimR = Math.max(1f, gc.radius * 0.34f * sc);
+            paint.setShader(new LinearGradient(gc.x - rimR, gc.y - rimR, gc.x + rimR, gc.y + rimR,
+                    new int[]{pitDeepCol, soilMidCol, bevelLitCol},
+                    new float[]{0.12f, 0.58f, 1f}, Shader.TileMode.CLAMP));
+            paint.setAlpha((int) (235 * fade));
+            canvas.drawPath(tempPath, paint);
+            paint.setShader(null);
 
-                // Deep dark fracture crack inside
-                strokePaint.setColor(fissureDark);
-                strokePaint.setAlpha((int) (235 * fade));
-                strokePaint.setStrokeWidth(1.8f * dp);
-                canvas.drawPath(tempPath, strokePaint);
+            // Deep crushed center floor shadow inside the pit
+            tempPath.reset();
+            for (int v = 0; v < gc.rimX.length; v++) {
+                float px = gc.x + gc.rimX[v] * 0.46f * sc - 1.5f * dp, py = gc.y + gc.rimY[v] * 0.46f * sc - 1.5f * dp;
+                if (v == 0) tempPath.moveTo(px, py); else tempPath.lineTo(px, py);
+            }
+            tempPath.close();
+            paint.setColor(pitDeepCol);
+            paint.setAlpha((int) (210 * fade));
+            canvas.drawPath(tempPath, paint);
 
-                // Small forked side crack off the midpoint
-                float forkAng = midAng + (k % 2 == 0 ? 0.52f : -0.52f);
-                float fx = mx + (float) Math.cos(forkAng) * (len * 0.34f);
-                float fy = my + (float) Math.sin(forkAng) * (len * 0.34f);
-                strokePaint.setStrokeWidth(1.2f * dp);
-                canvas.drawLine(mx, my, fx, fy, strokePaint);
+            // 5. Buckled Torn-Turf / Fractured Slab Chunks resting along the crater edge (matches actual ground!)
+            for (int s = 0; s < gc.slabCount; s++) {
+                float sx = gc.x + gc.slabCX[s] * sc, sy = gc.y + gc.slabCY[s] * sc;
+                float sr = gc.slabR[s] * sc;
+
+                // Drop shadow beneath lifted turf/stone slab
+                paint.setColor(turfShadowCol);
+                paint.setAlpha((int) (135 * fade));
+                drawIrregularPolygon(canvas, sx + 1.8f * dp, sy + 2.2f * dp, sr, gc.slabRot[s], gc.slabShape[s], paint);
+
+                // Exposed dark dirt underside
+                paint.setColor(soilMidCol);
+                paint.setAlpha((int) (220 * fade));
+                drawIrregularPolygon(canvas, sx + 0.6f * dp, sy + 0.9f * dp, sr * 0.96f, gc.slabRot[s], gc.slabShape[s], paint);
+
+                // Matching ground-colored turf/plate top surface
+                paint.setColor((s % 2 == 0) ? turfTopCol : soilOuterCol);
+                paint.setAlpha((int) (230 * fade));
+                drawIrregularPolygon(canvas, sx, sy, sr * 0.88f, gc.slabRot[s], gc.slabShape[s], paint);
             }
         }
+        paint.setShader(null);
         paint.setAlpha(255);
         strokePaint.setAlpha(255);
+    }
+
+    private void buildTaperedCrackPath(Path out, float ox, float oy, float[] xs, float[] ys, float scale, float baseHalfW) {
+        out.reset();
+        int n = xs.length;
+        if (n < 2) return;
+        for (int i = 0; i < n; i++) {
+            float px = ox + xs[i] * scale, py = oy + ys[i] * scale;
+            int prev = Math.max(0, i - 1), next = Math.min(n - 1, i + 1);
+            float tx = xs[next] - xs[prev], ty = ys[next] - ys[prev];
+            float len = Math.max(0.001f, (float) Math.hypot(tx, ty));
+            float nx = -ty / len, ny = tx / len;
+            float u = i / (float) (n - 1);
+            float hw = (i == n - 1) ? 0f : (baseHalfW * (1f - u) * (1f - u * 0.30f));
+            if (i == 0) out.moveTo(px + nx * hw, py + ny * hw);
+            else out.lineTo(px + nx * hw, py + ny * hw);
+        }
+        for (int i = n - 2; i >= 0; i--) {
+            float px = ox + xs[i] * scale, py = oy + ys[i] * scale;
+            int prev = Math.max(0, i - 1), next = Math.min(n - 1, i + 1);
+            float tx = xs[next] - xs[prev], ty = ys[next] - ys[prev];
+            float len = Math.max(0.001f, (float) Math.hypot(tx, ty));
+            float nx = -ty / len, ny = tx / len;
+            float u = i / (float) (n - 1);
+            float hw = baseHalfW * (1f - u) * (1f - u * 0.30f);
+            out.lineTo(px - nx * hw, py - ny * hw);
+        }
+        out.close();
+    }
+
+    private void drawIrregularPolygon(Canvas canvas, float cx, float cy, float r, float rotRad, float[] vScale, Paint p) {
+        tempPath.reset();
+        int n = vScale.length;
+        for (int i = 0; i < n; i++) {
+            float a = rotRad + (float) (i * (Math.PI * 2.0 / n));
+            float rad = r * vScale[i];
+            float vx = cx + (float) Math.cos(a) * rad;
+            float vy = cy + (float) Math.sin(a) * rad;
+            if (i == 0) tempPath.moveTo(vx, vy); else tempPath.lineTo(vx, vy);
+        }
+        tempPath.close();
+        canvas.drawPath(tempPath, p);
     }
 
     private void drawMudClods(Canvas canvas) {
         paint.setStyle(Paint.Style.FILL);
         for (MudClod mc : mudClods) {
-            int alpha = Math.min(255, mc.life * 10);
-            // Ground shadow directly beneath the flying mud chunk
+            int alpha = Math.min(255, mc.life * 9);
+            // Soft contact shadow directly on the ground underneath the airborne mud/rock lump
             paint.setColor(Color.BLACK);
-            paint.setAlpha((int) (alpha * 0.32f));
-            canvas.drawOval(mc.x - mc.size * 0.9f, mc.y - mc.size * 0.55f,
-                    mc.x + mc.size * 0.9f, mc.y + mc.size * 0.55f, paint);
+            paint.setAlpha((int) (alpha * 0.28f));
+            canvas.drawOval(mc.x - mc.size * 0.85f, mc.y - mc.size * 0.55f,
+                    mc.x + mc.size * 0.85f, mc.y + mc.size * 0.55f, paint);
 
-            // Actual elevated mud/rock clod shifted upward by pseudo-height mc.z
-            float scale = 1f + Math.min(0.45f, mc.z / (38f * dp));
-            canvas.save();
-            canvas.translate(mc.x, mc.y - mc.z);
-            canvas.rotate(mc.rot);
+            // Irregular jagged mud/rock chunk rising & tumbling in 3D arc
+            float scale = 1f + Math.min(0.42f, mc.z / (40f * dp));
+            float rad = mc.size * scale;
+            float rotRad = (float) Math.toRadians(mc.rot);
             paint.setColor(mc.color);
             paint.setAlpha(alpha);
-            float rx = mc.size * scale, ry = mc.size * 0.72f * scale;
-            tempRect.set(-rx, -ry, rx, ry);
-            canvas.drawRoundRect(tempRect, ry * 0.65f, ry * 0.65f, paint);
-            // Subtle sunlit edge speck
-            paint.setColor(Color.argb((int) (alpha * 0.28f), 255, 245, 225));
-            canvas.drawOval(-rx * 0.55f, -ry * 0.65f, rx * 0.35f, 0f, paint);
-            canvas.restore();
+            drawIrregularPolygon(canvas, mc.x, mc.y - mc.z, rad, rotRad, mc.vScale, paint);
+
+            // Subtle natural highlight on the top-left facet of the mud clod
+            paint.setColor(Color.argb((int) (alpha * 0.24f), 255, 245, 225));
+            canvas.drawCircle(mc.x - rad * 0.22f, mc.y - mc.z - rad * 0.22f, rad * 0.34f, paint);
         }
         paint.setAlpha(255);
     }
@@ -6041,15 +6303,93 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private static class GroundCrater {
         final float x, y, radius;
         final boolean spaceMode, nightMode;
-        final float[] crackAngles = new float[9], crackLens = new float[9], crackBends = new float[9];
-        float expand = 0.22f;
-        int life = 84, maxLife = 84;
+        final float[] rimX = new float[16], rimY = new float[16];
+        final int crackCount = 7;
+        final float[][] crackX = new float[7][6], crackY = new float[7][6];
+        final float[] crackBaseW = new float[7];
+        final boolean[] hasBranch = new boolean[7], hasCross = new boolean[7];
+        final float[][] branchX = new float[7][4], branchY = new float[7][4];
+        final float[][] crossX = new float[7][3], crossY = new float[7][3];
+        final int slabCount = 7;
+        final float[] slabCX = new float[7], slabCY = new float[7], slabR = new float[7], slabRot = new float[7];
+        final float[][] slabShape = new float[7][6];
+        float expand = 0.24f;
+        int life = 92, maxLife = 92;
+
         GroundCrater(float x, float y, float r, boolean space, boolean night) {
             this.x = x; this.y = y; this.radius = r; this.spaceMode = space; this.nightMode = night;
-            for (int i = 0; i < crackAngles.length; i++) {
-                crackAngles[i] = (float) (i * (Math.PI * 2.0 / crackAngles.length) + (Math.random() - 0.5) * 0.45);
-                crackLens[i] = 0.58f + (float) Math.random() * 0.42f;
-                crackBends[i] = (float) ((Math.random() - 0.5) * 0.46);
+
+            // 1. Irregular natural crater rim polygon (16 vertices)
+            for (int v = 0; v < 16; v++) {
+                float a = (float) (v * (Math.PI * 2.0 / 16.0) + (Math.random() - 0.5) * 0.14);
+                float rr = r * (0.26f + (float) Math.random() * 0.11f);
+                rimX[v] = (float) Math.cos(a) * rr;
+                rimY[v] = (float) Math.sin(a) * rr;
+            }
+
+            // 2. Jagged multi-segment fractures radiating from the crater rim (never a center dot!)
+            float[] mainAng = new float[crackCount];
+            for (int k = 0; k < crackCount; k++) {
+                float baseA = (float) (k * (Math.PI * 2.0 / crackCount) + (Math.random() - 0.5) * 0.42);
+                mainAng[k] = baseA;
+                crackBaseW[k] = 2.6f + (float) Math.random() * 2.0f;
+                float startDist = r * (0.20f + (float) Math.random() * 0.08f);
+                float totalLen = r * (0.48f + (float) Math.random() * 0.42f);
+                float curX = (float) Math.cos(baseA) * startDist;
+                float curY = (float) Math.sin(baseA) * startDist;
+                float curA = baseA;
+                crackX[k][0] = curX; crackY[k][0] = curY;
+
+                float segStep = totalLen / 5f;
+                for (int s = 1; s < 6; s++) {
+                    curA += (float) ((Math.random() - 0.5) * 0.62);
+                    float step = segStep * (0.75f + (float) Math.random() * 0.50f);
+                    curX += (float) Math.cos(curA) * step;
+                    curY += (float) Math.sin(curA) * step;
+                    crackX[k][s] = curX; crackY[k][s] = curY;
+                }
+
+                // Natural sharp side-branch split off node 2 or 3
+                hasBranch[k] = (Math.random() < 0.72);
+                if (hasBranch[k]) {
+                    int bNode = (Math.random() < 0.55) ? 2 : 3;
+                    float bx = crackX[k][bNode], by = crackY[k][bNode];
+                    float bAng = baseA + (Math.random() < 0.5 ? 1f : -1f) * (0.48f + (float) Math.random() * 0.42f);
+                    branchX[k][0] = bx; branchY[k][0] = by;
+                    float bStep = totalLen * 0.14f;
+                    for (int s = 1; s < 4; s++) {
+                        bAng += (float) ((Math.random() - 0.5) * 0.45);
+                        bx += (float) Math.cos(bAng) * bStep;
+                        by += (float) Math.sin(bAng) * bStep;
+                        branchX[k][s] = bx; branchY[k][s] = by;
+                    }
+                }
+            }
+
+            // 3. Concentric cross-fractures between neighboring cracks near the crater rim (creates real earth slabs!)
+            for (int k = 0; k < crackCount; k++) {
+                int next = (k + 1) % crackCount;
+                hasCross[k] = (Math.random() < 0.58);
+                if (hasCross[k]) {
+                    float sx = crackX[k][1], sy = crackY[k][1];
+                    float ex = crackX[next][1], ey = crackY[next][1];
+                    float mx = (sx + ex) * 0.5f + (float) ((Math.random() - 0.5) * r * 0.08f);
+                    float my = (sy + ey) * 0.5f + (float) ((Math.random() - 0.5) * r * 0.08f);
+                    crossX[k][0] = sx; crossY[k][0] = sy;
+                    crossX[k][1] = mx; crossY[k][1] = my;
+                    crossX[k][2] = ex; crossY[k][2] = ey;
+                }
+            }
+
+            // 4. Buckled torn-turf / fractured ground slabs sitting around the crater edge
+            for (int s = 0; s < slabCount; s++) {
+                float a = mainAng[s] + 0.35f + (float) ((Math.random() - 0.5) * 0.30);
+                float dist = r * (0.31f + (float) Math.random() * 0.14f);
+                slabCX[s] = (float) Math.cos(a) * dist;
+                slabCY[s] = (float) Math.sin(a) * dist;
+                slabR[s] = r * (0.075f + (float) Math.random() * 0.055f);
+                slabRot[s] = (float) (Math.random() * Math.PI * 2.0);
+                for (int v = 0; v < 6; v++) slabShape[s][v] = 0.62f + (float) Math.random() * 0.52f;
             }
         }
     }
@@ -6057,14 +6397,15 @@ public class Thrive2ndActivity extends View implements Choreographer.FrameCallba
     private static class MudClod {
         float x, y, dx, dy, z = 2f, vz, size, rot, rotSpd;
         int color, life;
+        final float[] vScale = new float[6];
         MudClod(float x, float y, float dx, float dy, float vz, float size, int color, int life) {
             this.x = x; this.y = y; this.dx = dx; this.dy = dy; this.vz = vz;
             this.size = size; this.color = color; this.life = life;
             this.rot = (float) (Math.random() * 360f);
             this.rotSpd = (float) ((Math.random() - 0.5) * 26f);
+            for (int i = 0; i < 6; i++) vScale[i] = 0.58f + (float) Math.random() * 0.58f;
         }
     }
-
     private static class FlyingHammer {
         float x, y, destX, destY, spinDeg = 0f;
         Enemy targetEnemy;

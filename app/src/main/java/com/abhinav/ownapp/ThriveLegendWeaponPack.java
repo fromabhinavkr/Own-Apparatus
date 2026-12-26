@@ -512,73 +512,57 @@ public class ThriveLegendWeaponPack {
                 canvas.drawPath(path, paint);
                 break;
             }
-            case WEAPON_AXE: { // Iconic Double-Bit Viking Battle Axe tilted
+            case WEAPON_AXE: { // Ornate Double-Bit Battle Axe matching the forged crescent silhouette
                 canvas.rotate(-32f);
-                // Long shaft + end pommel
-                rect.set(-19.5f * s, -1.9f * s, 13.5f * s, 1.9f * s);
+                // Tapered handle + flared diamond pommel
+                rect.set(-16.5f * s, -1.9f * s, 13.5f * s, 1.9f * s);
                 canvas.drawRoundRect(rect, 1.0f * s, 1.0f * s, paint);
-                // Spear-point top finial
                 path.reset();
-                path.moveTo(13.0f * s, -2.2f * s);
-                path.lineTo(18.5f * s, 0f);
-                path.lineTo(13.0f * s, 2.2f * s);
-                path.close();
+                path.moveTo(-15.5f * s, -2.0f * s); path.lineTo(-19.5f * s, -3.6f * s);
+                path.lineTo(-21.2f * s, 0f); path.lineTo(-19.5f * s, 3.6f * s);
+                path.lineTo(-15.5f * s, 2.0f * s); path.close();
                 canvas.drawPath(path, paint);
-                // Twin curved bearded axe blades (upper & lower crescents)
-                path.reset();
-                path.moveTo(5.0f * s, -1.5f * s);
-                path.quadTo(6.5f * s, -6.5f * s, 1.0f * s, -11.8f * s);
-                path.quadTo(9.5f * s, -13.5f * s, 15.5f * s, -9.8f * s);
-                path.quadTo(11.5f * s, -5.8f * s, 11.5f * s, -1.5f * s);
-                path.close();
-                canvas.drawPath(path, paint);
-
-                path.reset();
-                path.moveTo(5.0f * s, 1.5f * s);
-                path.quadTo(6.5f * s, 6.5f * s, 1.0f * s, 11.8f * s);
-                path.quadTo(9.5f * s, 13.5f * s, 15.5f * s, 9.8f * s);
-                path.quadTo(11.5f * s, 5.8f * s, 11.5f * s, 1.5f * s);
-                path.close();
-                canvas.drawPath(path, paint);
+                // Flat heavy socket cap
+                rect.set(7.0f * s, -3.2f * s, 14.5f * s, 3.2f * s);
+                canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, paint);
+                // Twin sweeping horned crescent blades (upper & lower)
+                for (int side = -1; side <= 1; side += 2) {
+                    path.reset();
+                    path.moveTo(7.4f * s, side * 2.6f * s);
+                    path.quadTo(6.8f * s, side * 8.2f * s, 1.6f * s, side * 10.6f * s);
+                    path.cubicTo(8.5f * s, side * 14.6f * s, 14.5f * s, side * 14.2f * s, 18.2f * s, side * 9.0f * s);
+                    path.quadTo(13.8f * s, side * 7.8f * s, 13.4f * s, side * 2.6f * s);
+                    path.close();
+                    canvas.drawPath(path, paint);
+                }
                 break;
             }
-            case WEAPON_SCYTHE: { // Ornate crowned war scythe with spiked crest, stepped handle & hooked pommel
-                // Sculpted stepped handle
+            case WEAPON_SCYTHE: { // Sleek Grim Reaper Scythe with swept dorsal fang & razor crescent blade
+                // Curved gothic polearm shaft
+                strokePaint.setStrokeWidth(2.4f * s);
                 path.reset();
-                path.moveTo(-14.5f * s, 10.5f * s);
-                path.lineTo(-2.5f * s, 2.2f * s);
-                path.lineTo(-0.5f * s, -0.8f * s);
-                path.lineTo(10.5f * s, -7.8f * s);
-                path.lineTo(12.0f * s, -5.8f * s);
-                path.lineTo(0.8f * s, 1.5f * s);
-                path.lineTo(-1.2f * s, 4.4f * s);
-                path.lineTo(-13.0f * s, 12.2f * s);
+                path.moveTo(-16.5f * s, 11.8f * s);
+                path.quadTo(-2.5f * s, 1.0f * s, 12.2f * s, -8.5f * s);
+                canvas.drawPath(path, strokePaint);
+                // Sharp pommel butt-spike
+                path.reset();
+                path.moveTo(-15.5f * s, 10.6f * s);
+                path.lineTo(-20.2f * s, 14.2f * s);
+                path.lineTo(-14.2f * s, 13.4f * s);
                 path.close();
                 canvas.drawPath(path, paint);
-                // Hooked spiked pommel tail
+                // Single wicked swept dorsal counter-fang behind socket
                 path.reset();
-                path.moveTo(-14.0f * s, 10.8f * s);
-                path.lineTo(-19.5f * s, 9.2f * s);
-                path.lineTo(-16.2f * s, 13.8f * s);
-                path.lineTo(-12.2f * s, 12.6f * s);
+                path.moveTo(9.8f * s, -7.2f * s);
+                path.quadTo(15.2f * s, -12.6f * s, 19.2f * s, -11.4f * s);
+                path.quadTo(15.2f * s, -7.2f * s, 11.8f * s, -4.6f * s);
                 path.close();
                 canvas.drawPath(path, paint);
-                // Ornate 3-spire crown behind scythe head
+                // Long sweeping lethal crescent reaper blade
                 path.reset();
-                path.moveTo(7.5f * s, -6.5f * s);
-                path.lineTo(5.2f * s, -13.5f * s);
-                path.lineTo(9.5f * s, -9.2f * s);
-                path.lineTo(11.8f * s, -15.2f * s);
-                path.lineTo(13.0f * s, -9.0f * s);
-                path.lineTo(17.5f * s, -14.0f * s);
-                path.lineTo(14.5f * s, -4.5f * s);
-                path.close();
-                canvas.drawPath(path, paint);
-                // Sweeping razor crescent blade curving down/right
-                path.reset();
-                path.moveTo(13.2f * s, -6.2f * s);
-                path.cubicTo(17.8f * s, 0.5f * s, 13.8f * s, 9.8f * s, 4.5f * s, 13.8f * s);
-                path.cubicTo(9.8f * s, 8.2f * s, 12.2f * s, 1.2f * s, 9.8f * s, -4.5f * s);
+                path.moveTo(13.2f * s, -9.2f * s);
+                path.cubicTo(4.8f * s, -15.4f * s, -9.8f * s, -12.8f * s, -17.6f * s, -2.2f * s);
+                path.cubicTo(-9.0f * s, -7.2f * s, 2.6f * s, -8.4f * s, 9.8f * s, -4.4f * s);
                 path.close();
                 canvas.drawPath(path, paint);
                 break;
@@ -788,22 +772,71 @@ public class ThriveLegendWeaponPack {
             }
             case WEAPON_AXE: {
                 canvas.rotate(-26f);
-                paint.setColor(Color.parseColor("#78350F"));
-                rect.set(-20f * s, -2.0f * s, 15f * s, 2.0f * s); canvas.drawRoundRect(rect, 1f * s, 1f * s, paint); canvas.drawRoundRect(rect, 1f * s, 1f * s, strokePaint);
-                paint.setColor(Color.parseColor("#E2E8F0"));
-                path.reset(); path.moveTo(5f * s, -1.5f * s); path.quadTo(6f * s, -7f * s, 1f * s, -12f * s); path.quadTo(10f * s, -13.5f * s, 16f * s, -9.5f * s); path.quadTo(11.5f * s, -5.5f * s, 11.5f * s, -1.5f * s); path.close();
+                // Dark walnut haft + orange-tan upper grip wrap + steel diamond pommel
+                paint.setColor(Color.parseColor("#4A2511"));
+                rect.set(-16.5f * s, -2.0f * s, 14.0f * s, 2.0f * s);
+                canvas.drawRoundRect(rect, 1f * s, 1f * s, paint); canvas.drawRoundRect(rect, 1f * s, 1f * s, strokePaint);
+                paint.setColor(Color.parseColor("#C25E24"));
+                rect.set(1.2f * s, -2.3f * s, 6.8f * s, 2.3f * s); canvas.drawRect(rect, paint);
+                paint.setColor(Color.parseColor("#94A3B8"));
+                path.reset(); path.moveTo(-15.5f * s, -2.0f * s); path.lineTo(-19.5f * s, -3.5f * s);
+                path.lineTo(-21.2f * s, 0f); path.lineTo(-19.5f * s, 3.5f * s); path.lineTo(-15.5f * s, 2.0f * s); path.close();
                 canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
-                path.reset(); path.moveTo(5f * s, 1.5f * s); path.quadTo(6f * s, 7f * s, 1f * s, 12f * s); path.quadTo(10f * s, 13.5f * s, 16f * s, 9.5f * s); path.quadTo(11.5f * s, 5.5f * s, 11.5f * s, 1.5f * s); path.close();
-                canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
+
+                // Twin sweeping gunmetal & razor-silver double-bit blades with gold inlay
+                for (int side = -1; side <= 1; side += 2) {
+                    paint.setColor(Color.parseColor("#E2E8F0"));
+                    path.reset();
+                    path.moveTo(7.2f * s, side * 2.4f * s);
+                    path.quadTo(6.8f * s, side * 8.2f * s, 1.4f * s, side * 10.8f * s);
+                    path.cubicTo(8.4f * s, side * 14.8f * s, 14.8f * s, side * 14.2f * s, 18.6f * s, side * 8.8f * s);
+                    path.quadTo(13.8f * s, side * 7.8f * s, 13.4f * s, side * 2.4f * s);
+                    path.close();
+                    canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
+
+                    paint.setColor(Color.parseColor("#334155"));
+                    path.reset();
+                    path.moveTo(8.0f * s, side * 2.4f * s);
+                    path.quadTo(7.8f * s, side * 7.4f * s, 5.4f * s, side * 9.8f * s);
+                    path.quadTo(10.8f * s, side * 10.6f * s, 14.6f * s, side * 8.4f * s);
+                    path.quadTo(12.8f * s, side * 6.6f * s, 12.6f * s, side * 2.4f * s);
+                    path.close();
+                    canvas.drawPath(path, paint);
+
+                    paint.setColor(Color.parseColor("#D4A74F"));
+                    canvas.drawCircle(10.5f * s, side * 7.2f * s, 1.8f * s, paint);
+                }
+                // Central forged steel socket + gold top cap
+                paint.setColor(Color.parseColor("#64748B"));
+                rect.set(7.2f * s, -3.2f * s, 14.2f * s, 3.2f * s);
+                canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, paint); canvas.drawRoundRect(rect, 1.2f * s, 1.2f * s, strokePaint);
+                paint.setColor(Color.parseColor("#E5B85B"));
+                rect.set(13.8f * s, -2.8f * s, 15.2f * s, 2.8f * s); canvas.drawRect(rect, paint);
                 break;
             }
             case WEAPON_SCYTHE: {
-                strokePaint.setColor(Color.parseColor("#78350F")); strokePaint.setStrokeWidth(2.8f * s);
-                path.reset(); path.moveTo(-17f * s, 12f * s); path.quadTo(-4f * s, 1.5f * s, 12f * s, -9.5f * s); canvas.drawPath(path, strokePaint);
-                strokePaint.setColor(Color.parseColor("#0D1B2A")); strokePaint.setStrokeWidth(1.5f * s);
-                paint.setColor(Color.parseColor("#E2E8F0"));
-                path.reset(); path.moveTo(12.2f * s, -10.5f * s); path.cubicTo(4f * s, -15f * s, -10f * s, -11.5f * s, -17.5f * s, -2.2f * s);
-                path.cubicTo(-8.5f * s, -6.2f * s, 2.5f * s, -7.8f * s, 10.5f * s, -5.0f * s); path.close();
+                // Dark obsidian curved snath + crimson grip wrap
+                strokePaint.setColor(Color.parseColor("#18181B")); strokePaint.setStrokeWidth(2.8f * s);
+                path.reset(); path.moveTo(-16.5f * s, 11.8f * s); path.quadTo(-2.5f * s, 1.0f * s, 12.2f * s, -8.5f * s);
+                canvas.drawPath(path, strokePaint);
+                strokePaint.setColor(Color.parseColor("#991B1B")); strokePaint.setStrokeWidth(3.0f * s);
+                canvas.drawLine(-9.0f * s, 6.2f * s, -2.5f * s, 1.2f * s, strokePaint);
+
+                strokePaint.setColor(Color.parseColor("#0D1B2A")); strokePaint.setStrokeWidth(1.4f * s);
+                // Razor blood-crimson crescent blade
+                paint.setColor(Color.parseColor("#B91C1C"));
+                path.reset();
+                path.moveTo(13.2f * s, -9.2f * s);
+                path.cubicTo(4.8f * s, -15.4f * s, -9.8f * s, -12.8f * s, -17.6f * s, -2.2f * s);
+                path.cubicTo(-9.0f * s, -7.2f * s, 2.6f * s, -8.4f * s, 9.8f * s, -4.4f * s);
+                path.close();
+                canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
+
+                // Forged dark-gold socket & single swept dorsal counter-fang
+                paint.setColor(Color.parseColor("#C4A765"));
+                path.reset();
+                path.moveTo(8.6f * s, -6.2f * s); path.quadTo(14.8f * s, -12.6f * s, 19.2f * s, -11.2f * s);
+                path.quadTo(15.2f * s, -6.8f * s, 11.4f * s, -4.2f * s); path.close();
                 canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
                 break;
             }
@@ -951,217 +984,431 @@ public class ThriveLegendWeaponPack {
                 drawDetailedWarHammer(canvas, r, dp, slashPhase, starPhase, hammerThrowCharged, paint, strokePaint, path, rect);
             }
         } else if (weaponType == WEAPON_AXE) {
-            // Long axe handle + gleaming double-bit bearded axe head
-            paint.setColor(Color.parseColor("#78350F"));
-            rect.set(r * 0.35f, -r * 0.11f, r * 2.45f, r * 0.11f);
-            canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint); canvas.drawRoundRect(rect, 2f * dp, 2f * dp, strokePaint);
-            paint.setColor(Color.parseColor("#E2E8F0"));
-            path.reset();
-            path.moveTo(r * 1.75f, -r * 0.12f); path.quadTo(r * 1.95f, -r * 0.55f, r * 1.55f, -r * 0.85f);
-            path.quadTo(r * 2.25f, -r * 0.92f, r * 2.65f, -r * 0.65f); path.quadTo(r * 2.32f, -r * 0.42f, r * 2.30f, -r * 0.12f); path.close();
-            canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
-            path.reset();
-            path.moveTo(r * 1.75f, r * 0.12f); path.quadTo(r * 1.95f, r * 0.55f, r * 1.55f, r * 0.85f);
-            path.quadTo(r * 2.25f, r * 0.92f, r * 2.65f, r * 0.65f); path.quadTo(r * 2.32f, r * 0.42f, r * 2.30f, r * 0.12f); path.close();
-            canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
+            drawDetailedBattleAxe(canvas, r, dp, slashPhase, starPhase, paint, strokePaint, path, rect);
         } else if (weaponType == WEAPON_SCYTHE) {
             drawDetailedWarScythe(canvas, r, dp, slashPhase, starPhase, paint, strokePaint, path, rect);
         }
+    }
+
+    private static void drawDetailedBattleAxe(Canvas canvas, float r, float dp, float slashPhase, float starPhase,
+                                              Paint paint, Paint strokePaint, Path path, RectF rect) {
+        int outline    = 0xFF121014;
+        int woodDark   = 0xFF2B1409;
+        int woodMid    = 0xFF5C2E14;
+        int woodLit    = 0xFF8C4E27;
+        int strapDark  = 0xFF3E1C0E;
+        int strapLit   = 0xFF9E5A38;
+        int wrapDark   = 0xFF7C2D12;
+        int wrapMid    = 0xFFD96B27;
+        int wrapLit    = 0xFFFDBA74;
+        int goldDark   = 0xFF785118;
+        int goldMid    = 0xFFD4A244;
+        int goldLit    = 0xFFFDE68A;
+        int ironDark   = 0xFF232833;
+        int ironMid    = 0xFF475060;
+        int ironLit    = 0xFF94A3B8;
+        int edgeMid    = 0xFFCBD5E1;
+        int edgeBright = 0xFFF8FAFC;
+
+        paint.setStyle(Paint.Style.FILL);
+        strokePaint.setStyle(Paint.Style.STROKE);
+
+        // =====================================================================
+        // 1. FLARED WOOD POMMEL BASE + SPEARHEAD STEEL CAP & GOLD FERRULE
+        // =====================================================================
+        // Flared wooden butt
+        path.reset();
+        path.moveTo(r * 0.40f, -r * 0.12f);
+        path.quadTo(r * 0.24f, -r * 0.16f, r * 0.10f, -r * 0.22f);
+        path.quadTo(-r * 0.02f, 0f, r * 0.10f, r * 0.22f);
+        path.quadTo(r * 0.24f, r * 0.16f, r * 0.40f, r * 0.12f);
+        path.close();
+        paint.setShader(new LinearGradient(0f, -r * 0.22f, 0f, r * 0.22f,
+                new int[]{woodDark, woodLit, woodMid, woodDark}, new float[]{0f, 0.35f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.15f * dp);
+        canvas.drawPath(path, strokePaint);
+
+        // Sharp faceted steel spearhead pommel emblem (matching Image 1)
+        path.reset();
+        path.moveTo(r * 0.34f, 0f);
+        path.lineTo(r * 0.12f, -r * 0.20f);
+        path.lineTo(r * 0.01f, 0f);
+        path.lineTo(r * 0.12f, r * 0.20f);
+        path.close();
+        paint.setShader(new LinearGradient(r * 0.02f, -r * 0.18f, r * 0.34f, r * 0.18f,
+                new int[]{ironLit, ironMid, ironDark}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setColor(edgeBright); strokePaint.setStrokeWidth(0.85f * dp);
+        canvas.drawLine(r * 0.04f, 0f, r * 0.30f, 0f, strokePaint);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.05f * dp);
+        canvas.drawPath(path, strokePaint);
+
+        // =====================================================================
+        // 2. DARK WALNUT SHAFT + SPIRAL LEATHER WRAP + ORANGE UPPER GRIP WRAP
+        // =====================================================================
+        rect.set(r * 0.40f, -r * 0.115f, r * 1.94f, r * 0.115f);
+        paint.setShader(new LinearGradient(0f, -r * 0.12f, 0f, r * 0.12f,
+                new int[]{woodDark, woodLit, woodMid, woodDark}, new float[]{0f, 0.32f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.15f * dp);
+        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, strokePaint);
+
+        // Spiral dark-brown leather cord winding along the handle (r*0.48 -> r*1.44)
+        for (int k = 0; k < 7; k++) {
+            float sx = r * (0.48f + k * 0.138f);
+            strokePaint.setColor(strapDark); strokePaint.setStrokeWidth(2.6f * dp);
+            canvas.drawLine(sx - r * 0.05f, -r * 0.12f, sx + r * 0.06f, r * 0.12f, strokePaint);
+            strokePaint.setColor(strapLit); strokePaint.setStrokeWidth(1.25f * dp);
+            canvas.drawLine(sx - r * 0.045f, -r * 0.105f, sx + r * 0.055f, r * 0.105f, strokePaint);
+        }
+
+        // Gold pommel ferrule ring
+        paint.setShader(new LinearGradient(0f, -r * 0.14f, 0f, r * 0.14f,
+                new int[]{goldDark, goldLit, goldMid, goldDark}, new float[]{0f, 0.35f, 0.70f, 1f}, Shader.TileMode.CLAMP));
+        rect.set(r * 0.37f, -r * 0.135f, r * 0.46f, r * 0.135f);
+        canvas.drawRoundRect(rect, 1.5f * dp, 1.5f * dp, paint);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.0f * dp);
+        canvas.drawRoundRect(rect, 1.5f * dp, 1.5f * dp, strokePaint);
+
+        // Bright burnt-orange woven leather upper neck wrap (signature detail from Image 1)
+        rect.set(r * 1.48f, -r * 0.13f, r * 1.90f, r * 0.13f);
+        paint.setShader(new LinearGradient(0f, -r * 0.13f, 0f, r * 0.13f,
+                new int[]{wrapDark, wrapLit, wrapMid, wrapDark}, new float[]{0f, 0.36f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, 1.8f * dp, 1.8f * dp, paint); paint.setShader(null);
+        strokePaint.setColor(wrapDark); strokePaint.setStrokeWidth(0.95f * dp);
+        for (int k = 0; k < 3; k++) {
+            float wx = r * (1.55f + k * 0.115f);
+            canvas.drawLine(wx - r * 0.04f, -r * 0.12f, wx + r * 0.05f, r * 0.12f, strokePaint);
+            canvas.drawLine(wx + r * 0.05f, -r * 0.12f, wx - r * 0.04f, r * 0.12f, strokePaint);
+        }
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.05f * dp);
+        canvas.drawRoundRect(rect, 1.8f * dp, 1.8f * dp, strokePaint);
+
+        // Twin polished gold collar rings framing the orange upper wrap
+        paint.setShader(new LinearGradient(0f, -r * 0.15f, 0f, r * 0.15f,
+                new int[]{goldDark, goldLit, goldMid, goldDark}, new float[]{0f, 0.35f, 0.70f, 1f}, Shader.TileMode.CLAMP));
+        rect.set(r * 1.44f, -r * 0.145f, r * 1.52f, r * 0.145f);
+        canvas.drawRoundRect(rect, 1.5f * dp, 1.5f * dp, paint); canvas.drawRoundRect(rect, 1.5f * dp, 1.5f * dp, strokePaint);
+        rect.set(r * 1.86f, -r * 0.145f, r * 1.94f, r * 0.145f);
+        canvas.drawRoundRect(rect, 1.5f * dp, 1.5f * dp, paint); canvas.drawRoundRect(rect, 1.5f * dp, 1.5f * dp, strokePaint);
+        paint.setShader(null);
+
+        // =====================================================================
+        // 3. TWIN SWEEPING DOUBLE-BIT CRESCENT BLADES (SYMMETRIC -Y & +Y)
+        // =====================================================================
+        for (int side = -1; side <= 1; side += 2) {
+            // 3A. Outer gleaming razor-steel crescent blade sweeping into twin sharp horns
+            path.reset();
+            path.moveTo(r * 1.94f, side * r * 0.18f);
+            // Sweeps back smoothly along lower cheek into rear horned tip
+            path.cubicTo(r * 1.90f, side * r * 0.56f, r * 1.72f, side * r * 0.78f, r * 1.44f, side * r * 0.90f);
+            // Wide razor-sharp outer crescent arc curving forward past the socket into upper horn tip
+            path.cubicTo(r * 1.92f, side * r * 1.24f, r * 2.52f, side * r * 1.22f, r * 2.86f, side * r * 0.74f);
+            // Sweeps inward along upper cheek back to socket collar
+            path.cubicTo(r * 2.52f, side * r * 0.66f, r * 2.48f, side * r * 0.42f, r * 2.48f, side * r * 0.18f);
+            path.close();
+
+            paint.setShader(new LinearGradient(r * 1.70f, side * r * 0.25f, r * 2.75f, side * r * 1.15f,
+                    new int[]{ironMid, edgeMid, edgeBright, edgeMid}, new float[]{0f, 0.45f, 0.76f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null);
+
+            // Gleaming white specular edge arc along the sharpened cutting curve
+            path.reset();
+            path.moveTo(r * 1.48f, side * r * 0.90f);
+            path.cubicTo(r * 1.94f, side * r * 1.20f, r * 2.50f, side * r * 1.18f, r * 2.82f, side * r * 0.75f);
+            strokePaint.setColor(edgeBright); strokePaint.setStrokeWidth(1.55f * dp);
+            canvas.drawPath(path, strokePaint);
+
+            // 3B. Recessed Dark Gunmetal Inner Blade Cheek + Beveled Flange
+            path.reset();
+            path.moveTo(r * 1.96f, side * r * 0.18f);
+            path.cubicTo(r * 1.96f, side * r * 0.54f, r * 1.88f, side * r * 0.70f, r * 1.78f, side * r * 0.80f);
+            path.cubicTo(r * 2.08f, side * r * 0.96f, r * 2.42f, side * r * 0.92f, r * 2.58f, side * r * 0.68f);
+            path.cubicTo(r * 2.44f, side * r * 0.56f, r * 2.44f, side * r * 0.36f, r * 2.44f, side * r * 0.18f);
+            path.close();
+
+            paint.setShader(new LinearGradient(r * 1.96f, side * r * 0.20f, r * 2.56f, side * r * 0.92f,
+                    new int[]{ironDark, ironMid, ironDark}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null);
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.1f * dp);
+            canvas.drawPath(path, strokePaint);
+
+            // 3C. Signature Gold-Trimmed Triangular/Crescent Inlay & Gold Rivet Stud (from Image 1)
+            path.reset();
+            path.moveTo(r * 2.02f, side * r * 0.72f);
+            path.quadTo(r * 2.24f, side * r * 0.84f, r * 2.44f, side * r * 0.68f);
+            path.lineTo(r * 2.24f, side * r * 0.54f);
+            path.close();
+            paint.setColor(0xFF1A1D24); canvas.drawPath(path, paint);
+            strokePaint.setColor(goldMid); strokePaint.setStrokeWidth(1.9f * dp); canvas.drawPath(path, strokePaint);
+            strokePaint.setColor(goldLit); strokePaint.setStrokeWidth(0.75f * dp); canvas.drawPath(path, strokePaint);
+
+            // Polished gold stud between socket & inlay + twin steel rivets on outer blade flange
+            paint.setColor(goldMid); canvas.drawCircle(r * 2.22f, side * r * 0.39f, 2.0f * dp, paint);
+            paint.setColor(goldLit); canvas.drawCircle(r * 2.24f, side * r * 0.37f, 0.8f * dp, paint);
+            paint.setColor(ironDark);
+            canvas.drawCircle(r * 1.94f, side * r * 0.95f, 1.15f * dp, paint);
+            canvas.drawCircle(r * 2.52f, side * r * 0.87f, 1.15f * dp, paint);
+
+            // Crisp dark outline framing the full outer crescent blade
+            path.reset();
+            path.moveTo(r * 1.94f, side * r * 0.18f);
+            path.cubicTo(r * 1.90f, side * r * 0.56f, r * 1.72f, side * r * 0.78f, r * 1.44f, side * r * 0.90f);
+            path.cubicTo(r * 1.92f, side * r * 1.24f, r * 2.52f, side * r * 1.22f, r * 2.86f, side * r * 0.74f);
+            path.cubicTo(r * 2.52f, side * r * 0.66f, r * 2.48f, side * r * 0.42f, r * 2.48f, side * r * 0.18f);
+            path.close();
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.3f * dp);
+            canvas.drawPath(path, strokePaint);
+        }
+
+        // =====================================================================
+        // 4. CENTRAL ENGRAVED STEEL SOCKET HOUSING + POLISHED GOLD TOP CAP
+        // =====================================================================
+        rect.set(r * 1.90f, -r * 0.22f, r * 2.50f, r * 0.22f);
+        paint.setShader(new LinearGradient(r * 1.90f, -r * 0.22f, r * 2.50f, r * 0.22f,
+                new int[]{ironDark, ironLit, ironMid, ironDark}, new float[]{0f, 0.36f, 0.70f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, 2.2f * dp, 2.2f * dp, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.25f * dp);
+        canvas.drawRoundRect(rect, 2.2f * dp, 2.2f * dp, strokePaint);
+
+        // Embossed Norse V-crest & corner rivets on socket face
+        strokePaint.setColor(edgeBright); strokePaint.setStrokeWidth(1.05f * dp);
+        path.reset();
+        path.moveTo(r * 2.42f, -r * 0.13f); path.lineTo(r * 2.08f, 0f); path.lineTo(r * 2.42f, r * 0.13f);
+        canvas.drawPath(path, strokePaint);
+        strokePaint.setColor(ironDark); strokePaint.setStrokeWidth(0.9f * dp);
+        canvas.drawLine(r * 2.02f, 0f, r * 2.42f, 0f, strokePaint);
+        paint.setColor(edgeBright);
+        canvas.drawCircle(r * 1.98f, -r * 0.14f, 1.0f * dp, paint);
+        canvas.drawCircle(r * 1.98f, r * 0.14f, 1.0f * dp, paint);
+
+        // Flat polished gold top finial cap crowning the axe socket
+        rect.set(r * 2.48f, -r * 0.20f, r * 2.59f, r * 0.20f);
+        paint.setShader(new LinearGradient(0f, -r * 0.20f, 0f, r * 0.20f,
+                new int[]{goldDark, goldLit, goldMid, goldDark}, new float[]{0f, 0.36f, 0.70f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, 1.8f * dp, 1.8f * dp, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.15f * dp);
+        canvas.drawRoundRect(rect, 1.8f * dp, 1.8f * dp, strokePaint);
+
+        // Restore clean paint state
+        paint.setShader(null); paint.setAlpha(255); paint.setStyle(Paint.Style.FILL);
+        strokePaint.setAlpha(255); strokePaint.setStyle(Paint.Style.STROKE);
     }
 
     private static void drawDetailedWarScythe(Canvas canvas, float r, float dp, float slashPhase, float starPhase,
                                               Paint paint, Paint strokePaint, Path path, RectF rect) {
         long now = System.currentTimeMillis();
         float glow = getScytheRedGlowStrength(now);
-        float pulse = (glow > 0f) ? (0.78f + 0.22f * (float) Math.sin(starPhase * 9.0f)) * glow : 0f;
+        float pulse = (glow > 0f) ? (0.78f + 0.22f * (float) Math.sin(starPhase * 9.5f)) * glow : 0f;
 
-        int outlineCol = (glow > 0f) ? Color.parseColor("#450A0A") : Color.parseColor("#181512");
-        int goldDark   = Color.parseColor("#6E5C34");
-        int goldMid    = Color.parseColor("#B8A369");
-        int goldBright = Color.parseColor("#E5D5A3");
-        int shaftDark  = Color.parseColor("#0D0D11");
-        int shaftMid   = Color.parseColor("#27272E");
-        int shaftLit   = Color.parseColor("#4B4B57");
+        int outlineCol = (glow > 0f) ? 0xFF38060A : 0xFF0E0B10;
+        int steelDark  = 0xFF1A1E28;
+        int steelMid   = 0xFF475061;
+        int steelLit   = 0xFFCBD5E1;
+        int goldDark   = 0xFF5C4724;
+        int goldMid    = 0xFFB09352;
+        int goldLit    = 0xFFE8D59E;
+        int shaftDark  = 0xFF100E14;
+        int shaftMid   = 0xFF282430;
+        int shaftLit   = 0xFF4C4659;
 
         // =====================================================================
-        // 0. 2-SECOND BLOOD-RED GLOW AURA (TRIGGERED EVERY 5 SCYTHE KILLS)
+        // 0. 2-SECOND BLOOD-RED REAPER AURA (EVERY 5 SCYTHE KILLS)
         // =====================================================================
         if (glow > 0f) {
-            // Soft radial crimson energy aura behind the scythe head & blade
             paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new RadialGradient(r * 2.45f, -r * 0.65f, r * 1.95f,
-                    new int[]{Color.argb((int) (145 * pulse), 255, 24, 38),
-                            Color.argb((int) (75 * pulse), 220, 38, 38),
+            paint.setShader(new RadialGradient(r * 2.15f, -r * 0.95f, r * 2.15f,
+                    new int[]{Color.argb((int) (155 * pulse), 255, 22, 42),
+                            Color.argb((int) (75 * pulse), 185, 16, 36),
                             Color.TRANSPARENT},
-                    new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawCircle(r * 2.45f, -r * 0.65f, r * 1.95f, paint);
+                    new float[]{0f, 0.54f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(r * 2.15f, -r * 0.95f, r * 2.15f, paint);
             paint.setShader(null);
 
-            // Outer glowing crimson halo outlining the crescent blade & crown spikes
+            // Molten crimson aura tracing the lethal crescent arc
             path.reset();
-            path.moveTo(r * 2.68f, -r * 0.12f);
-            path.cubicTo(r * 3.16f, -r * 0.88f, r * 2.62f, -r * 1.72f, r * 1.30f, -r * 2.08f);
-            path.cubicTo(r * 2.06f, -r * 1.44f, r * 2.48f, -r * 0.80f, r * 2.34f, -r * 0.10f);
+            path.moveTo(r * 2.86f, -r * 0.08f);
+            path.cubicTo(r * 3.38f, -r * 0.96f, r * 2.66f, -r * 1.92f, r * 0.96f, -r * 2.28f);
+            path.cubicTo(r * 2.02f, -r * 1.56f, r * 2.52f, -r * 0.86f, r * 2.38f, -r * 0.16f);
             path.close();
             strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setColor(Color.rgb(255, 28, 36));
-            strokePaint.setAlpha((int) (110 * pulse));
+            strokePaint.setColor(Color.rgb(255, 24, 40));
+            strokePaint.setAlpha((int) (115 * pulse));
             strokePaint.setStrokeWidth(9.5f * dp);
             canvas.drawPath(path, strokePaint);
-            strokePaint.setAlpha((int) (185 * pulse));
-            strokePaint.setStrokeWidth(4.8f * dp);
+            strokePaint.setAlpha((int) (195 * pulse));
+            strokePaint.setStrokeWidth(4.5f * dp);
             canvas.drawPath(path, strokePaint);
             strokePaint.setAlpha(255);
         }
 
         // =====================================================================
-        // 1. ORNATE HOOKED ANTIQUE-GOLD POMMEL TAIL (BACK END OF SHAFT)
+        // 1. SHARP CURVED REAPER BUTT-SPIKE POMMEL (REAR END OF POLEARM)
         // =====================================================================
         path.reset();
-        path.moveTo(-r * 0.08f, -r * 0.09f);
-        path.lineTo(-r * 0.28f, -r * 0.20f);
-        path.lineTo(-r * 0.48f, -r * 0.08f);
-        path.quadTo(-r * 0.78f, -r * 0.06f, -r * 1.02f, -r * 0.34f); // Curved fang tail tip
-        path.quadTo(-r * 0.90f, r * 0.04f, -r * 0.64f, r * 0.18f);
-        path.lineTo(-r * 0.46f, r * 0.12f);
-        path.lineTo(-r * 0.16f, r * 0.25f); // Rear flaring gold flange
-        path.lineTo(-r * 0.08f, r * 0.10f);
+        path.moveTo(-r * 0.12f, -r * 0.10f);
+        path.lineTo(-r * 0.34f, -r * 0.18f);
+        path.quadTo(-r * 0.62f, -r * 0.06f, -r * 0.92f, -r * 0.24f); // Curved rear fang tip
+        path.quadTo(-r * 0.66f, r * 0.12f, -r * 0.28f, r * 0.16f);
+        path.lineTo(-r * 0.12f, r * 0.10f);
         path.close();
 
         paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(-r * 1.00f, -r * 0.30f, -r * 0.08f, r * 0.22f,
-                new int[]{goldBright, goldMid, goldDark}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawPath(path, paint);
-        paint.setShader(null);
-        // Pommel carved cutout detail
-        paint.setColor(outlineCol);
-        canvas.drawCircle(-r * 0.60f, r * 0.02f, r * 0.055f, paint);
+        paint.setShader(new LinearGradient(-r * 0.90f, -r * 0.22f, -r * 0.12f, r * 0.16f,
+                new int[]{steelLit, steelMid, steelDark}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setStyle(Paint.Style.STROKE); strokePaint.setColor(outlineCol); strokePaint.setStrokeWidth(1.2f * dp);
+        canvas.drawPath(path, strokePaint);
+
+        // =====================================================================
+        // 2. SLEEK CURVED GOTHIC OBSIDIAN POLEARM SHAFT + CRIMSON LEATHER GRIP
+        // =====================================================================
+        path.reset();
+        path.moveTo(-r * 0.16f, -r * 0.10f);
+        path.quadTo(r * 1.15f, -r * 0.16f, r * 2.54f, -r * 0.11f);
+        path.lineTo(r * 2.54f, r * 0.11f);
+        path.quadTo(r * 1.15f, r * 0.05f, -r * 0.16f, r * 0.10f);
+        path.close();
+
+        paint.setShader(new LinearGradient(0f, -r * 0.14f, 0f, r * 0.14f,
+                new int[]{shaftLit, shaftMid, shaftDark}, new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
         strokePaint.setColor(outlineCol); strokePaint.setStrokeWidth(1.25f * dp);
         canvas.drawPath(path, strokePaint);
 
-        // =====================================================================
-        // 2. SCULPTED BLACK OBSIDIAN STEPPED SHAFT (MATCHING IMAGE 2)
-        // =====================================================================
-        path.reset();
-        path.moveTo(-r * 0.14f, -r * 0.12f);
-        path.quadTo(r * 0.55f, -r * 0.06f, r * 1.24f, -r * 0.22f); // Mid-shaft diagonal dorsal flare
-        path.lineTo(r * 1.18f, -r * 0.09f);
-        path.quadTo(r * 1.66f, -r * 0.13f, r * 2.18f, -r * 0.14f);
-        path.lineTo(r * 2.18f, r * 0.12f);
-        path.quadTo(r * 1.65f, r * 0.06f, r * 1.12f, r * 0.11f);
-        path.quadTo(r * 0.52f, r * 0.12f, -r * 0.14f, r * 0.13f);
-        path.close();
-
-        paint.setShader(new LinearGradient(0f, -r * 0.18f, 0f, r * 0.16f,
-                new int[]{shaftLit, shaftMid, shaftDark}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawPath(path, paint);
-        paint.setShader(null);
-
-        // Subtle sculpted metallic bevel ridge running down the black handle (glows red on 5-kill surge)
-        strokePaint.setColor(glow > 0f ? Color.argb((int) (220 * pulse), 255, 60, 60) : shaftLit);
-        strokePaint.setStrokeWidth(1.1f * dp);
-        canvas.drawLine(r * 0.06f, -r * 0.03f, r * 1.14f, -r * 0.14f, strokePaint);
-        canvas.drawLine(r * 1.24f, -r * 0.04f, r * 2.10f, -r * 0.06f, strokePaint);
-
-        strokePaint.setColor(outlineCol); strokePaint.setStrokeWidth(1.3f * dp);
-        canvas.drawPath(path, strokePaint);
-
-        // Narrow brass neck coupling pin linking shaft to the ornate crown head
+        // Crimson leather grip wrap centered where the character's hand holds the snath
+        paint.setShader(new LinearGradient(0f, -r * 0.13f, 0f, r * 0.13f,
+                new int[]{0xFF450A0A, 0xFFB91C1C, 0xFF5C0A0A}, new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
+        rect.set(r * 0.44f, -r * 0.125f, r * 1.16f, r * 0.115f);
+        canvas.drawRoundRect(rect, 2f * dp, 2f * dp, paint); paint.setShader(null);
+        strokePaint.setColor(0xFF280505); strokePaint.setStrokeWidth(0.95f * dp);
+        for (int k = 0; k < 5; k++) {
+            float wx = r * (0.52f + k * 0.13f);
+            canvas.drawLine(wx - r * 0.04f, -r * 0.12f, wx + r * 0.04f, r * 0.10f, strokePaint);
+        }
+        // Subtle metallic ferrule bands framing the leather grip
         paint.setColor(goldMid);
-        rect.set(r * 2.14f, -r * 0.07f, r * 2.34f, r * 0.07f);
-        canvas.drawRect(rect, paint);
-        canvas.drawRect(rect, strokePaint);
+        rect.set(r * 0.40f, -r * 0.135f, r * 0.47f, r * 0.125f); canvas.drawRect(rect, paint);
+        rect.set(r * 1.14f, -r * 0.135f, r * 1.21f, r * 0.125f); canvas.drawRect(rect, paint);
+        rect.set(r * 2.18f, -r * 0.135f, r * 2.26f, r * 0.125f); canvas.drawRect(rect, paint);
+
+        // Glowing crimson soul-vein running along the upper shaft during 5-kill surge
+        if (glow > 0f) {
+            strokePaint.setColor(Color.argb((int) (220 * pulse), 255, 50, 60));
+            strokePaint.setStrokeWidth(1.25f * dp);
+            canvas.drawLine(r * 1.24f, -r * 0.04f, r * 2.24f, -r * 0.04f, strokePaint);
+        }
 
         // =====================================================================
-        // 3. DEEP CRIMSON CURVED RAZOR BLADE (GLOWS MOLTEN RED ON 5 KILLS)
+        // 3. MASSIVE RAZOR-SHARP CRESCENT REAPER BLADE (OBSIDIAN + BLOOD STEEL)
         // =====================================================================
+        // 3A. Main forged blade body sweeping out to a needle-sharp reaping tip
         path.reset();
-        path.moveTo(r * 2.66f, -r * 0.20f);
-        path.cubicTo(r * 3.10f, -r * 0.88f, r * 2.58f, -r * 1.70f, r * 1.32f, -r * 2.06f); // Outer crimson curve to tip
-        path.cubicTo(r * 2.04f, -r * 1.44f, r * 2.46f, -r * 0.82f, r * 2.36f, -r * 0.24f); // Razor inner concave edge
+        path.moveTo(r * 2.86f, -r * 0.08f);
+        // Sweeping outer curved back of the blade all the way to the lethal tip
+        path.cubicTo(r * 3.36f, -r * 0.94f, r * 2.66f, -r * 1.90f, r * 0.96f, -r * 2.26f);
+        // Razor-honed inner crescent edge with a wicked hooked throat barb near the collar
+        path.cubicTo(r * 1.98f, -r * 1.56f, r * 2.48f, -r * 0.94f, r * 2.40f, -r * 0.44f);
+        path.lineTo(r * 2.12f, -r * 0.50f); // Cruel inner reaper hook barb!
+        path.lineTo(r * 2.34f, -r * 0.24f);
+        path.lineTo(r * 2.42f, -r * 0.08f);
         path.close();
 
-        int bladeDeep = (glow > 0f) ? Color.parseColor("#991B1B") : Color.parseColor("#5C0710");
-        int bladeMid  = (glow > 0f) ? Color.parseColor("#FF1E2D") : Color.parseColor("#B91C1C");
-        int bladeEdge = (glow > 0f) ? Color.parseColor("#FF9999") : Color.parseColor("#EF4444");
-        paint.setShader(new LinearGradient(r * 2.95f, -r * 0.45f, r * 1.55f, -r * 1.85f,
-                new int[]{bladeDeep, bladeMid, bladeEdge}, new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawPath(path, paint);
-        paint.setShader(null);
+        int bladeBack = (glow > 0f) ? 0xFF7F1D1D : 0xFF1F0A10;
+        int bladeMid  = (glow > 0f) ? 0xFFFF1E2E : 0xFF991B1B;
+        int bladeEdge = (glow > 0f) ? 0xFFFFB4B4 : 0xFFE2E8F0;
+        paint.setShader(new LinearGradient(r * 3.10f, -r * 0.42f, r * 1.30f, -r * 1.95f,
+                new int[]{bladeBack, bladeMid, bladeEdge}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
 
-        // Gleaming beveled cutting edge highlight along the inner crescent curve
-        strokePaint.setColor(glow > 0f ? Color.argb((int) (245 * pulse), 255, 210, 210) : Color.parseColor("#FCA5A5"));
-        strokePaint.setStrokeWidth((glow > 0f ? 1.85f : 1.15f) * dp);
-        Path edgePath = new Path();
-        edgePath.moveTo(r * 2.38f, -r * 0.28f);
-        edgePath.cubicTo(r * 2.46f, -r * 0.82f, r * 2.04f, -r * 1.44f, r * 1.36f, -r * 2.03f);
-        canvas.drawPath(edgePath, strokePaint);
+        // 3B. Dark metallic bevel & recessed blood-fuller groove curving inside the blade
+        path.reset();
+        path.moveTo(r * 2.62f, -r * 0.22f);
+        path.cubicTo(r * 2.88f, -r * 0.86f, r * 2.36f, -r * 1.48f, r * 1.38f, -r * 1.96f);
+        strokePaint.setColor(glow > 0f ? Color.argb((int) (235 * pulse), 255, 110, 110) : 0xFF450A0A);
+        strokePaint.setStrokeWidth(2.4f * dp);
+        canvas.drawPath(path, strokePaint);
 
+        // 3C. Gleaming razor-sharp inner cutting edge specular glint
+        path.reset();
+        path.moveTo(r * 2.38f, -r * 0.44f);
+        path.cubicTo(r * 2.48f, -r * 0.94f, r * 1.98f, -r * 1.56f, r * 1.00f, -r * 2.24f);
+        strokePaint.setColor(glow > 0f ? Color.argb((int) (250 * pulse), 255, 225, 225) : 0xFFF8FAFC);
+        strokePaint.setStrokeWidth((glow > 0f ? 2.0f : 1.3f) * dp);
+        canvas.drawPath(path, strokePaint);
+
+        // Crisp dark outline around the full crescent blade
+        path.reset();
+        path.moveTo(r * 2.86f, -r * 0.08f);
+        path.cubicTo(r * 3.36f, -r * 0.94f, r * 2.66f, -r * 1.90f, r * 0.96f, -r * 2.26f);
+        path.cubicTo(r * 1.98f, -r * 1.56f, r * 2.48f, -r * 0.94f, r * 2.40f, -r * 0.44f);
+        path.lineTo(r * 2.12f, -r * 0.50f);
+        path.lineTo(r * 2.34f, -r * 0.24f);
+        path.lineTo(r * 2.42f, -r * 0.08f);
+        path.close();
         strokePaint.setColor(outlineCol); strokePaint.setStrokeWidth(1.3f * dp);
         canvas.drawPath(path, strokePaint);
 
         // =====================================================================
-        // 4. ORNATE ANTIQUE-GOLD CROWN HEAD, 3 SPIRE HORNS & JAGGED BLADE SPINE
+        // 4. ARMORED GOTHIC SPINE RIDGE + SINGLE WICKED DORSAL COUNTER-FANG
+        //    (REPLACES THE BROOM/FORK WITH A SLEEK, TERRIFYING REAPER CREST!)
         // =====================================================================
-        // 4A. Sweeping armored golden spine + outward barbs hugging the outer blade curve
+        // 4A. Tapered dark-gold & obsidian armored rib hugging the upper outer spine of the blade
         path.reset();
-        path.moveTo(r * 2.26f, -r * 0.08f);
-        path.quadTo(r * 2.34f, -r * 0.42f, r * 2.52f, -r * 0.56f); // Inner filigree cheek
-        path.lineTo(r * 2.68f, -r * 0.34f);
-        path.cubicTo(r * 2.94f, -r * 0.82f, r * 2.54f, -r * 1.44f, r * 1.98f, -r * 1.78f);
-        path.cubicTo(r * 2.66f, -r * 1.48f, r * 3.16f, -r * 0.90f, r * 2.92f, -r * 0.38f);
-        path.lineTo(r * 3.24f, -r * 0.52f); // Lower outer barb horn
-        path.lineTo(r * 2.95f, -r * 0.22f);
-        path.lineTo(r * 3.08f, -r * 0.06f); // Secondary mid barb
-        path.lineTo(r * 2.86f, r * 0.04f);
-        path.lineTo(r * 2.26f, r * 0.06f);
+        path.moveTo(r * 2.32f, -r * 0.14f);
+        path.lineTo(r * 2.88f, -r * 0.16f);
+        path.cubicTo(r * 3.24f, -r * 0.72f, r * 2.94f, -r * 1.28f, r * 2.28f, -r * 1.68f); // Tapers cleanly into outer spine
+        path.cubicTo(r * 2.78f, -r * 1.22f, r * 2.98f, -r * 0.76f, r * 2.72f, -r * 0.30f);
+        path.lineTo(r * 2.38f, -r * 0.22f);
+        path.close();
+        paint.setShader(new LinearGradient(r * 2.32f, -r * 1.65f, r * 3.16f, -r * 0.14f,
+                new int[]{goldLit, goldMid, goldDark}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setColor(outlineCol); strokePaint.setStrokeWidth(1.15f * dp);
+        canvas.drawPath(path, strokePaint);
+
+        // 4B. Sleek Gothic Collar Housing + Single Curved Swept-Back Reaper Counter-Fang (+Y side)
+        path.reset();
+        path.moveTo(r * 2.28f, -r * 0.16f);
+        path.lineTo(r * 2.92f, -r * 0.18f);
+        path.quadTo(r * 3.10f, r * 0.04f, r * 2.88f, r * 0.22f);
+        // Single menacing aerodynamic curved counter-horn sweeping smoothly back along shaft
+        path.cubicTo(r * 2.76f, r * 0.44f, r * 2.40f, r * 0.62f, r * 1.98f, r * 0.66f); // Sharp counter-fang tip!
+        path.cubicTo(r * 2.26f, r * 0.48f, r * 2.46f, r * 0.30f, r * 2.46f, r * 0.14f);
+        path.lineTo(r * 2.26f, r * 0.16f);
         path.close();
 
-        paint.setShader(new LinearGradient(r * 2.25f, -r * 1.75f, r * 3.15f, r * 0.10f,
-                new int[]{goldBright, goldMid, goldDark}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawPath(path, paint);
-        paint.setShader(null);
+        paint.setShader(new LinearGradient(r * 2.00f, r * 0.64f, r * 3.04f, -r * 0.16f,
+                new int[]{steelLit, steelMid, steelDark}, new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
         strokePaint.setColor(outlineCol); strokePaint.setStrokeWidth(1.25f * dp);
         canvas.drawPath(path, strokePaint);
 
-        // 4B. Dramatic 3-Spire Crown Crest radiating from the back of the scythe head (+Y side)
+        // Gold trim bevel tracing the outer ridge of the curved counter-fang
         path.reset();
-        path.moveTo(r * 2.26f, r * 0.04f);
-        // Inner small spur
-        path.lineTo(r * 2.30f, r * 0.42f);
-        path.lineTo(r * 2.42f, r * 0.24f);
-        // Spire 1 (angled back-outward)
-        path.lineTo(r * 2.34f, r * 0.96f);
-        path.lineTo(r * 2.54f, r * 0.40f);
-        // Spire 2 (tall sharp central lance)
-        path.lineTo(r * 2.62f, r * 1.24f);
-        path.lineTo(r * 2.74f, r * 0.42f);
-        // Spire 3 (longest dramatic curved outer horn matching Image 2!)
-        path.quadTo(r * 2.92f, r * 0.92f, r * 2.82f, r * 1.46f);
-        path.quadTo(r * 3.04f, r * 0.84f, r * 2.92f, r * 0.02f);
-        path.close();
-
-        paint.setShader(new LinearGradient(r * 2.26f, r * 1.45f, r * 3.02f, 0f,
-                new int[]{goldBright, goldMid, goldDark}, new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawPath(path, paint);
-        paint.setShader(null);
-        strokePaint.setColor(outlineCol); strokePaint.setStrokeWidth(1.25f * dp);
+        path.moveTo(r * 2.86f, r * 0.16f);
+        path.quadTo(r * 2.54f, r * 0.48f, r * 2.06f, r * 0.62f);
+        strokePaint.setColor(glow > 0f ? Color.argb((int) (235 * pulse), 255, 85, 85) : goldLit);
+        strokePaint.setStrokeWidth(1.1f * dp);
         canvas.drawPath(path, strokePaint);
 
-        // Crisp bevel highlights on the crown spires + circular eyelet ring at the neck joint
-        strokePaint.setColor(glow > 0f ? Color.argb((int) (220 * pulse), 255, 95, 95) : goldBright);
-        strokePaint.setStrokeWidth(0.95f * dp);
-        canvas.drawLine(r * 2.44f, r * 0.34f, r * 2.36f, r * 0.88f, strokePaint);
-        canvas.drawLine(r * 2.64f, r * 0.36f, r * 2.62f, r * 1.16f, strokePaint);
-        canvas.drawLine(r * 2.86f, r * 0.32f, r * 2.84f, r * 1.36f, strokePaint);
+        // 4C. Faceted Glowing Crimson Soul-Diamond embedded in the scythe socket (replaces the round eye!)
+        float gx = r * 2.66f, gy = 0f;
+        path.reset();
+        path.moveTo(gx + r * 0.18f, gy);
+        path.lineTo(gx, gy - r * 0.11f);
+        path.lineTo(gx - r * 0.18f, gy);
+        path.lineTo(gx, gy + r * 0.11f);
+        path.close();
+        paint.setColor(glow > 0f ? Color.rgb(255, 64, 72) : 0xFFDC2626);
+        canvas.drawPath(path, paint);
+        paint.setColor(glow > 0f ? Color.WHITE : 0xFFFCA5A5);
+        canvas.drawCircle(gx + r * 0.03f, gy - r * 0.02f, r * 0.04f, paint);
+        strokePaint.setColor(goldLit); strokePaint.setStrokeWidth(1.0f * dp);
+        canvas.drawPath(path, strokePaint);
 
-        // Circular ornamental eyelet opening in the gold collar (glows crimson when charged)
-        paint.setColor(glow > 0f ? Color.rgb(255, 42, 42) : outlineCol);
-        canvas.drawCircle(r * 2.52f, r * 0.04f, r * 0.11f, paint);
-        strokePaint.setColor(goldBright); strokePaint.setStrokeWidth(1.1f * dp);
-        canvas.drawCircle(r * 2.52f, r * 0.04f, r * 0.11f, strokePaint);
-
-        // Always restore clean paint state
+        // Restore clean paint state
         paint.setShader(null);
         paint.setAlpha(255);
         paint.setStyle(Paint.Style.FILL);

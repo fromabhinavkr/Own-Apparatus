@@ -1624,26 +1624,50 @@ public class ThriveCharacterRenderer {
             }
             drawDwellerCuteHoodieBody(canvas, r, isFemale, walkPhase, starPhase, isMoonlightMode);
         } else {
-            // Stage 1 (Transforming) or Stage 2 (True 2x Demonic Form)
-            float auraPulse = 0.78f + 0.22f * (float) Math.sin(starPhase * (dwellerState == 1 ? 12f : 5.5f));
+            // Stage 1 (Transforming) or Stage 2 (True 2x Terrifying Demon Form)
+            float auraPulse = 0.76f + 0.24f * (float) Math.sin(starPhase * (dwellerState == 1 ? 13f : 5.0f));
+            float auraR = r * (dwellerState == 1 ? 2.10f : 1.78f);
+
+            // 1. Heavy Abyssal Ground Dread Shadow + Pulsing Hellfire Mist
             paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new RadialGradient(0f, 0f, r * (dwellerState == 1 ? 1.85f : 1.48f),
-                    new int[]{Color.argb((int) ((dwellerState == 1 ? 165 : 105) * auraPulse), 220, 20, 36),
-                            Color.argb((int) ((dwellerState == 1 ? 85 : 42) * auraPulse), 65, 8, 22),
+            paint.setShader(new RadialGradient(-r * 0.08f, r * 0.08f, auraR,
+                    new int[]{Color.argb((int) (180 * auraPulse), 10, 2, 6),
+                            Color.argb((int) ((dwellerState == 1 ? 165 : 105) * auraPulse), 195, 16, 28),
+                            Color.argb((int) ((dwellerState == 1 ? 80 : 42) * auraPulse), 75, 6, 18),
                             Color.TRANSPARENT},
-                    new float[]{0.20f, 0.65f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawCircle(0f, 0f, r * (dwellerState == 1 ? 1.85f : 1.48f), paint);
+                    new float[]{0.18f, 0.46f, 0.76f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(-r * 0.08f, r * 0.08f, auraR, paint);
             paint.setShader(null); paint.setAlpha(255);
 
-            if (dwellerState == 1) {
-                // Pulsing transformation sigil ring as hoodie rips away & demon grows
-                strokePaint.setColor(Color.argb((int) (215 * auraPulse), 255, 50, 60));
-                strokePaint.setStrokeWidth(2.6f * dp);
-                canvas.drawCircle(0f, 0f, r * (1.18f + 0.30f * (1f - transformProgress)), strokePaint);
-                strokePaint.setAlpha(255);
+            // 2. Slowly Rotating Demonic Summoning Sigil Ring beneath the Demon's feet
+            canvas.save();
+            canvas.rotate((starPhase * (dwellerState == 1 ? 48f : 18f)) % 360f);
+            float sigilR = r * (dwellerState == 1 ? (1.28f + 0.34f * (1f - transformProgress)) : 1.32f);
+            int sigAlpha = (int) ((dwellerState == 1 ? 215 : 115) * auraPulse);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setColor(Color.argb(sigAlpha, 255, 42, 54));
+            strokePaint.setStrokeWidth((dwellerState == 1 ? 2.4f : 1.45f) * dp);
+            canvas.drawCircle(0f, 0f, sigilR, strokePaint);
+            strokePaint.setColor(Color.argb((int) (sigAlpha * 0.65f), 255, 115, 36));
+            strokePaint.setStrokeWidth(1.0f * dp);
+            canvas.drawCircle(0f, 0f, sigilR * 0.86f, strokePaint);
+            // Twin inverted rune triangles inside the dread ring
+            for (int tri = 0; tri < 2; tri++) {
+                path.reset();
+                for (int k = 0; k < 3; k++) {
+                    double a = (tri * Math.PI / 3.0) + k * (Math.PI * 2.0 / 3.0);
+                    float vx = (float) Math.cos(a) * sigilR * 0.96f;
+                    float vy = (float) Math.sin(a) * sigilR * 0.96f;
+                    if (k == 0) path.moveTo(vx, vy); else path.lineTo(vx, vy);
+                }
+                path.close();
+                canvas.drawPath(path, strokePaint);
             }
-            drawDwellerDemonBody(canvas, r, isFemale, weaponType, walkPhase, recoilOffset, slashPhase,
-                    isSpaceMode, isMoonlightMode, starPhase, gunDrawer);
+            canvas.restore();
+            strokePaint.setAlpha(255);
+
+            drawDwellerDemonBody(canvas, r, isFemale, dwellerState, transformProgress, weaponType,
+                    walkPhase, recoilOffset, slashPhase, isSpaceMode, isMoonlightMode, starPhase, gunDrawer);
         }
         canvas.restore();
 
@@ -1796,97 +1820,143 @@ public class ThriveCharacterRenderer {
         canvas.drawPath(path, strokePaint);
     }
 
-    private void drawDwellerDemonBody(Canvas canvas, float r, boolean isFemale, int weaponType,
-                                      float walkPhase, float recoilOffset, float slashPhase,
-                                      boolean isSpaceMode, boolean isNight, float starPhase, GunDrawer gunDrawer) {
-        int outline    = 0xFF09040A;
-        int armorDark  = 0xFF140910;
-        int armorMid   = 0xFF2A101B;
-        int armorLit   = 0xFF4C1829;
-        int crimson    = 0xFFDC2626;
-        int glowRed    = 0xFFFF3B4E;
-        int skinBase   = isFemale ? 0xFFAD7474 : 0xFF7D4848; // Ash-crimson demonic flesh
-        int skinLit    = isFemale ? 0xFFD49A9A : 0xFFA66666;
-        int skinShade  = isFemale ? 0xFF6B3A3F : 0xFF421E24;
-        int gloveCol   = 0xFF1A0B12;
+    private void drawDwellerDemonBody(Canvas canvas, float r, boolean isFemale, int dwellerState,
+                                      float transformProgress, int weaponType, float walkPhase,
+                                      float recoilOffset, float slashPhase, boolean isSpaceMode,
+                                      boolean isNight, float starPhase, GunDrawer gunDrawer) {
+        int outline    = 0xFF070206;
+        int armorDark  = 0xFF12060B;
+        int armorMid   = 0xFF280C15;
+        int armorLit   = 0xFF4F1624;
+        int skinBase   = isFemale ? 0xFF8C2A32 : 0xFF6B181E; // Deep scarred demonic crimson flesh
+        int skinLit    = isFemale ? 0xFFC24A50 : 0xFFA32A2E;
+        int skinShade  = isFemale ? 0xFF3D0C14 : 0xFF29060A;
+        int lavaCore   = 0xFFFF5A1F;
+        int glowRed    = 0xFFFF2438;
+        int boneLit    = 0xFFE8D5BE;
+        int boneDark   = 0xFF6E5346;
 
         float strideSin = (float) Math.sin(walkPhase);
         float stride = strideSin * (r * 0.30f);
-        float shoulderW = isFemale ? 0.90f : 1.12f;
+        float shoulderW = isFemale ? 0.92f : 1.18f;
         float hipSpread = isFemale ? (r * 0.36f) : (r * 0.50f);
+        float unfurl = (dwellerState == 1) ? Math.max(0.20f, transformProgress) : 1.0f;
+        float lavaPulse = 0.72f + 0.28f * (float) Math.sin(starPhase * 6.0f);
 
-        // 1. Armored Demonic Greaves & Boots
-        drawRealisticBootAndLeg(canvas, stride, -hipSpread, r, isFemale, armorMid, armorDark, 0xFF11070C, outline);
-        drawRealisticBootAndLeg(canvas, -stride, hipSpread, r, isFemale, armorMid, armorDark, 0xFF11070C, outline);
+        // 1. Armored Cloven Demon Legs / Greaves
+        drawRealisticBootAndLeg(canvas, stride, -hipSpread, r, isFemale, armorMid, armorDark, 0xFF0A0307, outline);
+        drawRealisticBootAndLeg(canvas, -stride, hipSpread, r, isFemale, armorMid, armorDark, 0xFF0A0307, outline);
 
-        // Subtle demonic breathing + menacing stride twist
-        float breath = (float) Math.sin(starPhase * 2.2f) * (r * 0.02f);
+        // Menacing heavy breathing + predatory stride twist
+        float breath = (float) Math.sin(starPhase * 2.4f) * (r * 0.025f);
         canvas.save();
-        canvas.rotate(strideSin * 2.4f);
+        canvas.rotate(strideSin * 2.8f);
 
-        // Space mode crimson ion thrusters on back
-        if (isSpaceMode) {
-            float flame = r * (1.42f + 0.18f * (float) Math.sin(starPhase * 7f));
-            for (int side = -1; side <= 1; side += 2) {
-                float ny = side * r * 0.38f;
-                paint.setShader(new LinearGradient(-r * 0.72f, ny, -flame, ny, glowRed, Color.TRANSPARENT, Shader.TileMode.CLAMP));
-                path.reset(); path.moveTo(-r * 0.72f, ny - r * 0.14f); path.lineTo(-flame, ny); path.lineTo(-r * 0.72f, ny + r * 0.14f); path.close();
-                canvas.drawPath(path, paint);
-            }
-            paint.setShader(null); paint.setAlpha(255);
-        }
+        // 2. TORN DEMON BAT-WINGS & BARBED WHIPPING DEVIL TAIL (Unfurls during transformation!)
+        drawDwellerDemonWingsAndTail(canvas, r, isFemale, unfurl, walkPhase, starPhase, lavaPulse, isSpaceMode);
 
-        // 2. Sculpted Towering Demonic Torso (Broad Hulking Male vs. Fierce Hourglass Female)
+        // 3. Sculpted Terrifying Demon Torso (Hulking Volcanic Male Lord vs. Fierce Abyssal Demoness)
         if (isFemale) {
-            // Contoured obsidian-crimson demonic battle corset & hourglass hips
+            // Contoured crimson-scarred Demoness body + jagged bone-ribbed obsidian corset
             path.reset();
-            path.moveTo(-r * 0.44f, -r * 0.36f);
-            path.cubicTo(-r * 0.46f, -r * 0.58f, -r * 0.12f, -r * 0.48f, r * 0.04f, -r * 0.66f);
-            path.cubicTo(r * 0.32f, -r * 0.74f, r * 0.62f, -r * 0.54f, r * 0.64f, -r * 0.24f);
-            path.quadTo(r * 0.62f + breath, 0f, r * 0.64f, r * 0.24f);
-            path.cubicTo(r * 0.62f, r * 0.54f, r * 0.32f, r * 0.74f, r * 0.04f, r * 0.66f);
-            path.cubicTo(-r * 0.12f, r * 0.48f, -r * 0.46f, r * 0.58f, -r * 0.44f, r * 0.36f);
-            path.quadTo(-r * 0.54f, 0f, -r * 0.44f, -r * 0.36f);
+            path.moveTo(-r * 0.46f, -r * 0.36f);
+            path.cubicTo(-r * 0.48f, -r * 0.60f, -r * 0.14f, -r * 0.50f, r * 0.04f, -r * 0.68f);
+            path.cubicTo(r * 0.34f, -r * 0.76f, r * 0.66f, -r * 0.56f, r * 0.68f, -r * 0.24f);
+            path.quadTo(r * 0.64f + breath, 0f, r * 0.68f, r * 0.24f);
+            path.cubicTo(r * 0.66f, r * 0.56f, r * 0.34f, r * 0.76f, r * 0.04f, r * 0.68f);
+            path.cubicTo(-r * 0.14f, r * 0.50f, -r * 0.48f, r * 0.60f, -r * 0.46f, r * 0.36f);
+            path.quadTo(-r * 0.56f, 0f, -r * 0.46f, -r * 0.36f);
             path.close();
-            paint.setShader(new LinearGradient(-r * 0.48f, -r * 0.70f, r * 0.64f, r * 0.70f,
-                    new int[]{armorDark, armorLit, armorMid, armorDark}, new float[]{0f, 0.36f, 0.68f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawPath(path, paint); paint.setShader(null);
-            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.3f * dp); canvas.drawPath(path, strokePaint);
-
-            // Glowing crimson armor filigree ribs across chest & waist
-            strokePaint.setColor(glowRed); strokePaint.setStrokeWidth(1.4f * dp);
-            canvas.drawLine(r * 0.14f, -r * 0.46f, r * 0.48f, -r * 0.18f, strokePaint);
-            canvas.drawLine(r * 0.14f, r * 0.46f, r * 0.48f, r * 0.18f, strokePaint);
-            paint.setColor(glowRed);
-            canvas.drawCircle(r * 0.36f, 0f, r * 0.09f, paint);
-        } else {
-            // Hulking V-tapered demonic warrior carapace + glowing molten core sigil
-            float tw = r * 0.50f + breath, th = r * 0.90f * shoulderW;
-            path.reset();
-            path.moveTo(-tw * 0.88f, -th * 0.62f);
-            path.cubicTo(-tw * 0.32f, -th * 1.00f, tw * 0.48f, -th * 0.98f, tw * 0.86f, -th * 0.56f);
-            path.quadTo(tw * 1.06f, 0f, tw * 0.86f, th * 0.56f);
-            path.cubicTo(tw * 0.48f, th * 0.98f, -tw * 0.32f, th * 1.00f, -tw * 0.88f, th * 0.62f);
-            path.quadTo(-tw * 1.06f, 0f, -tw * 0.88f, -th * 0.62f);
-            path.close();
-            paint.setShader(new LinearGradient(-tw, -th, tw, th,
-                    new int[]{armorDark, armorLit, armorMid, armorDark}, new float[]{0f, 0.34f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(-r * 0.50f, -r * 0.72f, r * 0.68f, r * 0.72f,
+                    new int[]{skinShade, skinLit, skinBase, skinShade}, new float[]{0f, 0.36f, 0.68f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawPath(path, paint); paint.setShader(null);
             strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.4f * dp); canvas.drawPath(path, strokePaint);
 
-            // Molten crimson demonic chest sigil
-            paint.setColor(crimson);
-            path.reset(); path.moveTo(tw * 0.64f, 0f); path.lineTo(tw * 0.18f, -th * 0.30f);
-            path.lineTo(tw * 0.34f, 0f); path.lineTo(tw * 0.18f, th * 0.30f); path.close();
+            // Jagged obsidian demoness chest-corset armor + molten bone-rib claws
+            path.reset();
+            path.moveTo(-r * 0.30f, -r * 0.44f);
+            path.quadTo(r * 0.18f, -r * 0.62f, r * 0.60f, -r * 0.32f);
+            path.lineTo(r * 0.48f, 0f);
+            path.lineTo(r * 0.60f, r * 0.32f);
+            path.quadTo(r * 0.18f, r * 0.62f, -r * 0.30f, r * 0.44f);
+            path.quadTo(-r * 0.18f, 0f, -r * 0.30f, -r * 0.44f);
+            path.close();
+            paint.setShader(new LinearGradient(-r * 0.30f, -r * 0.56f, r * 0.60f, r * 0.56f, armorDark, armorLit, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null);
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.25f * dp); canvas.drawPath(path, strokePaint);
+
+            // Glowing magma veins & bone spine studs along upper back
+            strokePaint.setColor(Color.argb((int) (220 * lavaPulse), 255, 72, 32)); strokePaint.setStrokeWidth(1.4f * dp);
+            canvas.drawLine(r * 0.08f, -r * 0.48f, r * 0.44f, -r * 0.16f, strokePaint);
+            canvas.drawLine(r * 0.08f, r * 0.48f, r * 0.44f, r * 0.16f, strokePaint);
+            paint.setColor(lavaCore); canvas.drawCircle(r * 0.34f, 0f, r * 0.09f, paint);
+            paint.setColor(0xFFFFF1A8); canvas.drawCircle(r * 0.34f, 0f, r * 0.04f, paint);
+        } else {
+            // Hulking Muscular Demon Lord Back & Chest (Charred Volcanic Flesh + Lava Cracks + Bone Spine!)
+            float tw = r * 0.54f + breath, th = r * 0.94f * shoulderW;
+            path.reset();
+            path.moveTo(-tw * 0.92f, -th * 0.60f);
+            path.cubicTo(-tw * 0.36f, -th * 1.04f, tw * 0.50f, -th * 1.04f, tw * 0.90f, -th * 0.56f);
+            path.quadTo(tw * 1.12f, 0f, tw * 0.90f, th * 0.56f);
+            path.cubicTo(tw * 0.50f, th * 1.04f, -tw * 0.36f, th * 1.04f, -tw * 0.92f, th * 0.60f);
+            path.quadTo(-tw * 1.12f, 0f, -tw * 0.92f, -th * 0.60f);
+            path.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new RadialGradient(tw * 0.10f, 0f, th * 1.05f,
+                    new int[]{skinLit, skinBase, skinShade, armorDark}, new float[]{0f, 0.42f, 0.78f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null);
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.5f * dp); canvas.drawPath(path, strokePaint);
+
+            // Sculpted muscular lat/trap armor harness framing the volcanic demon torso
+            for (int side = -1; side <= 1; side += 2) {
+                path.reset();
+                path.moveTo(-tw * 0.62f, side * th * 0.24f);
+                path.quadTo(0f, side * th * 0.78f, tw * 0.56f, side * th * 0.46f);
+                path.quadTo(tw * 0.14f, side * th * 0.36f, -tw * 0.62f, side * th * 0.24f);
+                path.close();
+                paint.setColor(armorDark); canvas.drawPath(path, paint);
+                strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.1f * dp); canvas.drawPath(path, strokePaint);
+
+                // Pulsing molten magma fissure veins cracking across the demon's back & chest
+                hlPath.reset();
+                hlPath.moveTo(-tw * 0.22f, side * th * 0.16f);
+                hlPath.lineTo(tw * 0.14f, side * th * 0.44f);
+                hlPath.lineTo(tw * 0.48f, side * th * 0.30f);
+                strokePaint.setColor(Color.argb((int) (215 * lavaPulse), 255, 68, 28));
+                strokePaint.setStrokeWidth(1.9f * dp); canvas.drawPath(hlPath, strokePaint);
+                strokePaint.setColor(Color.argb((int) (235 * lavaPulse), 255, 224, 128));
+                strokePaint.setStrokeWidth(0.75f * dp); canvas.drawPath(hlPath, strokePaint);
+            }
+
+            // Blazing molten chest core sigil
+            paint.setColor(glowRed);
+            path.reset(); path.moveTo(tw * 0.74f, 0f); path.lineTo(tw * 0.28f, -th * 0.28f);
+            path.lineTo(tw * 0.44f, 0f); path.lineTo(tw * 0.28f, th * 0.28f); path.close();
             canvas.drawPath(path, paint);
-            paint.setColor(glowRed); canvas.drawCircle(tw * 0.42f, 0f, r * 0.08f, paint);
+            paint.setColor(0xFFFFF3B0); canvas.drawCircle(tw * 0.50f, 0f, r * 0.06f, paint);
         }
 
-        // 3. Powerful Demonic Arms & Stolen Weapon (scaled cleanly to 2x demon proportions)
-        float wepR = r * 0.68f; // Menacing weapon scale proportional to 2x giant body
-        float armHalfW = r * (isFemale ? 0.155f : 0.168f);
-        float shX = -r * 0.03f, shY = isFemale ? (r * 0.56f) : (r * 0.72f * shoulderW);
-        int sleeveMode = isFemale ? SLEEVE_NONE : SLEEVE_FULL;
+        // Protruding jagged bone spine spikes running down the demon's rear backbone
+        for (int sp = 0; sp < 3; sp++) {
+            float sx = -r * (0.34f + sp * 0.14f);
+            float sh = r * (0.14f - sp * 0.02f);
+            path.reset();
+            path.moveTo(sx + r * 0.07f, -sh * 0.45f);
+            path.lineTo(sx - sh * 1.15f, 0f);
+            path.lineTo(sx + r * 0.07f, sh * 0.45f);
+            path.close();
+            paint.setShader(new LinearGradient(sx + r * 0.07f, 0f, sx - sh * 1.15f, 0f, boneDark, boneLit, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null);
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.0f * dp); canvas.drawPath(path, strokePaint);
+        }
+        strokePaint.setAlpha(255);
+
+        // 4. Bare Scarred Muscular Demon Arms, Spiked Bracers, Razor-Clawed Hands & Stolen Weapon
+        float wepR = r * 0.68f;
+        float armHalfW = r * (isFemale ? 0.155f : 0.175f);
+        float shX = -r * 0.04f, shY = isFemale ? (r * 0.58f) : (r * 0.74f * shoulderW);
+        int sleeveMode = SLEEVE_NONE; // Raw muscular demon flesh arms with magma scars & spiked bone bracers!
         boolean isPistol = (weaponType == Thrive2ndActivity.WEAPON_EAGLE || weaponType == ThriveRealWeaponPack.WEAPON_REVOLVER);
         boolean isShoulderLauncher = (weaponType == Thrive2ndActivity.WEAPON_ROCKET
                 || weaponType == ThriveRealWeaponPack.WEAPON_JAVELIN
@@ -1895,11 +1965,18 @@ public class ThriveCharacterRenderer {
         if (weaponType == Thrive2ndActivity.WEAPON_KNIFE || weaponType == ThriveRealWeaponPack.WEAPON_KATANA) {
             boolean isKatana = (weaponType == ThriveRealWeaponPack.WEAPON_KATANA);
             float swingDeg = (float) Math.sin(slashPhase * Math.PI) * (isKatana ? -95f : -65f) + (isKatana ? 22f : 0f);
-            drawOrganicHumanArm(canvas, shX, -shY, r * 0.34f, -shY * 1.24f, r * 0.78f, -shY * 0.68f,
-                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, gloveCol, sleeveMode, isFemale, outline, outline, false, true);
+            drawOrganicHumanArm(canvas, shX, -shY, r * 0.36f, -shY * 1.24f, r * 0.78f, -shY * 0.68f,
+                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, armorDark, sleeveMode, isFemale, outline, outline, false, false);
+            drawDemonForearmSpikes(canvas, r * 0.36f, -shY * 1.24f, r * 0.78f, -shY * 0.68f, armHalfW, -1f, armorDark, boneLit, outline);
+            drawDemonClawedHand(canvas, r * 0.78f, -shY * 0.68f, (float) Math.toDegrees(Math.atan2(-shY * 0.68f - (-shY * 1.24f), r * 0.42f)),
+                    armHalfW, skinBase, skinLit, boneLit, outline, true);
+
             canvas.save(); canvas.translate(r * 0.06f, shY * 0.88f); canvas.rotate(swingDeg);
             drawOrganicHumanArm(canvas, -r * 0.12f, 0f, r * 0.34f, r * 0.22f, r * 0.78f, r * 0.02f,
-                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, gloveCol, sleeveMode, isFemale, outline, outline, false, true);
+                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, armorDark, sleeveMode, isFemale, outline, outline, false, false);
+            drawDemonForearmSpikes(canvas, r * 0.34f, r * 0.22f, r * 0.78f, r * 0.02f, armHalfW, 1f, armorDark, boneLit, outline);
+            drawDemonClawedHand(canvas, r * 0.78f, r * 0.02f, (float) Math.toDegrees(Math.atan2(-r * 0.20f, r * 0.44f)),
+                    armHalfW, skinBase, skinLit, boneLit, outline, false);
             paint.setColor(0xFFFACC15); strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.2f * dp);
             rect.set(r * 0.84f, -wepR * 0.32f, r * 0.98f, wepR * 0.32f); canvas.drawRect(rect, paint); canvas.drawRect(rect, strokePaint);
             path.reset();
@@ -1915,11 +1992,18 @@ public class ThriveCharacterRenderer {
             float swingDeg = (weaponType == ThriveLegendWeaponPack.WEAPON_URUMI)
                     ? (slashPhase > 0.03f ? (ThriveLegendWeaponPack.urumiSwingDir * (72f - (1.0f - slashPhase) * 158f)) : ((float) Math.sin(starPhase * 2.4f) * 12f))
                     : ((float) Math.sin(slashPhase * Math.PI) * (weaponType == ThriveLegendWeaponPack.WEAPON_HAMMER ? -75f : -100f) + 26f);
-            drawOrganicHumanArm(canvas, shX, -shY, r * 0.34f, -shY * 1.24f, r * 0.78f, -shY * 0.68f,
-                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, gloveCol, sleeveMode, isFemale, outline, outline, false, true);
+            drawOrganicHumanArm(canvas, shX, -shY, r * 0.36f, -shY * 1.24f, r * 0.78f, -shY * 0.68f,
+                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, armorDark, sleeveMode, isFemale, outline, outline, false, false);
+            drawDemonForearmSpikes(canvas, r * 0.36f, -shY * 1.24f, r * 0.78f, -shY * 0.68f, armHalfW, -1f, armorDark, boneLit, outline);
+            drawDemonClawedHand(canvas, r * 0.78f, -shY * 0.68f, (float) Math.toDegrees(Math.atan2(-shY * 0.68f - (-shY * 1.24f), r * 0.42f)),
+                    armHalfW, skinBase, skinLit, boneLit, outline, true);
+
             canvas.save(); canvas.translate(r * 0.06f, shY * 0.88f); canvas.rotate(swingDeg);
             drawOrganicHumanArm(canvas, -r * 0.12f, 0f, r * 0.34f, r * 0.22f, r * 0.78f, r * 0.02f,
-                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, gloveCol, sleeveMode, isFemale, outline, outline, false, true);
+                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, armorDark, sleeveMode, isFemale, outline, outline, false, false);
+            drawDemonForearmSpikes(canvas, r * 0.34f, r * 0.22f, r * 0.78f, r * 0.02f, armHalfW, 1f, armorDark, boneLit, outline);
+            drawDemonClawedHand(canvas, r * 0.78f, r * 0.02f, (float) Math.toDegrees(Math.atan2(-r * 0.20f, r * 0.44f)),
+                    armHalfW, skinBase, skinLit, boneLit, outline, false);
             ThriveLegendWeaponPack.drawTopDownMelee(canvas, wepR * 1.15f, dp, weaponType, slashPhase, starPhase, paint, strokePaint, path, rect);
             canvas.restore();
         } else if (weaponType == ThriveWeaponPack.WEAPON_DUAL_SMG) {
@@ -1927,10 +2011,11 @@ public class ThriveCharacterRenderer {
             for (int side = -1; side <= 1; side += 2) {
                 float armY = r * 0.54f * side;
                 drawOrganicHumanArm(canvas, shX, shY * side, r * 0.38f, (shY + r * 0.14f) * side, gunX + r * 0.20f, armY + side * r * 0.04f,
-                        armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, gloveCol, sleeveMode, isFemale, outline, outline, false, false);
-                drawAlignedHand(canvas, gunX + r * 0.20f, armY + side * r * 0.04f, 0f, armHalfW, skinBase, skinLit, gloveCol, false, isFemale, outline, side < 0);
+                        armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, armorDark, sleeveMode, isFemale, outline, outline, false, false);
+                drawDemonForearmSpikes(canvas, r * 0.38f, (shY + r * 0.14f) * side, gunX + r * 0.20f, armY + side * r * 0.04f, armHalfW, side, armorDark, boneLit, outline);
+                drawDemonClawedHand(canvas, gunX + r * 0.20f, armY + side * r * 0.04f, 0f, armHalfW, skinBase, skinLit, boneLit, outline, side < 0);
             }
-            drawDwellerSpikedPauldrons(canvas, r, shoulderW, isFemale, armorLit, armorDark, crimson, outline);
+            drawDwellerSpikedPauldrons(canvas, r, shoulderW, isFemale, armorLit, armorDark, boneLit, glowRed, outline);
             for (int side = -1; side <= 1; side += 2) if (gunDrawer != null) gunDrawer.drawGun(canvas, gunX, r * 0.54f * side, wepR, false, weaponType);
             canvas.restore();
             return;
@@ -1945,155 +2030,442 @@ public class ThriveCharacterRenderer {
             float rElbX = r * 0.34f, rElbY = shY * 1.04f;
 
             drawOrganicHumanArm(canvas, shX, -shY, lElbX, lElbY, lHandX, lHandY,
-                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, gloveCol, sleeveMode, isFemale, outline, outline, false, false);
+                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, armorDark, sleeveMode, isFemale, outline, outline, false, false);
             drawOrganicHumanArm(canvas, shX, shY, rElbX, rElbY, rHandX, rHandY,
-                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, gloveCol, sleeveMode, isFemale, outline, outline, false, false);
+                    armHalfW, skinBase, skinShade, skinLit, armorMid, armorDark, armorLit, armorDark, sleeveMode, isFemale, outline, outline, false, false);
 
-            drawDwellerSpikedPauldrons(canvas, r, shoulderW, isFemale, armorLit, armorDark, crimson, outline);
+            drawDemonForearmSpikes(canvas, lElbX, lElbY, lHandX, lHandY, armHalfW, -1f, armorDark, boneLit, outline);
+            drawDemonForearmSpikes(canvas, rElbX, rElbY, rHandX, rHandY, armHalfW, 1f, armorDark, boneLit, outline);
+
+            drawDwellerSpikedPauldrons(canvas, r, shoulderW, isFemale, armorLit, armorDark, boneLit, glowRed, outline);
 
             float lAng = (float) Math.toDegrees(Math.atan2(lHandY - lElbY, lHandX - lElbX));
             float rAng = (float) Math.toDegrees(Math.atan2(rHandY - rElbY, rHandX - rElbX));
-            drawAlignedHand(canvas, lHandX, lHandY, lAng, armHalfW, skinBase, skinLit, gloveCol, false, isFemale, outline, true);
-            drawAlignedHand(canvas, rHandX, rHandY, rAng, armHalfW, skinBase, skinLit, gloveCol, false, isFemale, outline, false);
+            drawDemonClawedHand(canvas, lHandX, lHandY, lAng, armHalfW, skinBase, skinLit, boneLit, outline, true);
+            drawDemonClawedHand(canvas, rHandX, rHandY, rAng, armHalfW, skinBase, skinLit, boneLit, outline, false);
 
             if (gunDrawer != null) gunDrawer.drawGun(canvas, gunX, gunY, wepR, false, weaponType);
-            drawThumbGripAccent(canvas, lHandX + r * 0.03f, gunY - wepR * 0.18f, armHalfW, gloveCol, outline);
-            drawThumbGripAccent(canvas, rHandX + r * 0.02f, gunY + wepR * 0.18f, armHalfW, gloveCol, outline);
+            // Sharp bone claw tips hugging the sides of the weapon grip
+            drawThumbGripAccent(canvas, lHandX + r * 0.03f, gunY - wepR * 0.18f, armHalfW * 0.95f, skinBase, outline);
+            drawThumbGripAccent(canvas, rHandX + r * 0.02f, gunY + wepR * 0.18f, armHalfW * 0.95f, skinBase, outline);
             canvas.restore();
             return;
         }
 
-        drawDwellerSpikedPauldrons(canvas, r, shoulderW, isFemale, armorLit, armorDark, crimson, outline);
+        drawDwellerSpikedPauldrons(canvas, r, shoulderW, isFemale, armorLit, armorDark, boneLit, glowRed, outline);
+        canvas.restore();
+    }
+
+    private void drawDwellerDemonWingsAndTail(Canvas canvas, float r, boolean isFemale, float unfurl,
+                                              float walkPhase, float starPhase, float lavaPulse, boolean isSpaceMode) {
+        int outline = 0xFF070206;
+        int wingBoneDark = 0xFF1A070D, wingBoneLit = 0xFF5C1A24;
+        int memDark = 0xFF1F050B, memMid = 0xFF540D1B, memGlow = 0xFF991B1B;
+
+        // 1. Sinuous Whipping Barbed Devil Tail lashing behind the demon
+        float tailWag = (float) Math.sin(starPhase * 3.6f + walkPhase * 0.35f) * (r * 0.42f) * unfurl;
+        float tailLen = r * (1.78f * unfurl);
+        float t0x = -r * 0.42f, t0y = 0f;
+        float t1x = -r * 0.42f - tailLen * 0.42f, t1y = tailWag * 0.72f;
+        float t2x = -r * 0.42f - tailLen * 0.78f, t2y = -tailWag * 0.48f;
+        float t3x = -r * 0.42f - tailLen,         t3y = tailWag * 0.60f;
+
+        path.reset();
+        path.moveTo(t0x, t0y);
+        path.cubicTo(t1x, t1y, t2x, t2y, t3x, t3y);
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth((5.8f * unfurl) * dp); canvas.drawPath(path, strokePaint);
+        strokePaint.setColor(0xFF4C0D16); strokePaint.setStrokeWidth((3.8f * unfurl) * dp); canvas.drawPath(path, strokePaint);
+        strokePaint.setColor(0xFF991B1B); strokePaint.setStrokeWidth((1.5f * unfurl) * dp); canvas.drawPath(path, strokePaint);
+
+        // Wicked barbed devil spade-harpoon at tail tip
+        float tipAng = (float) Math.atan2(t3y - t2y, t3x - t2x);
+        canvas.save();
+        canvas.translate(t3x, t3y);
+        canvas.rotate((float) Math.toDegrees(tipAng));
+        float sp = r * 0.24f * unfurl;
+        path.reset();
+        path.moveTo(sp * 1.45f, 0f);
+        path.lineTo(-sp * 0.45f, -sp * 0.85f);
+        path.lineTo(0f, -sp * 0.22f);
+        path.lineTo(-sp * 0.65f, 0f);
+        path.lineTo(0f, sp * 0.22f);
+        path.lineTo(-sp * 0.45f, sp * 0.85f);
+        path.close();
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(new LinearGradient(-sp * 0.5f, 0f, sp * 1.45f, 0f, 0xFF7F1D1D, 0xFFFF3B4E, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.15f * dp); canvas.drawPath(path, strokePaint);
+        canvas.restore();
+
+        // 2. Massive Torn Bat/Demon Wings sprouting from shoulder blades (subtly beating!)
+        float flap = (float) Math.sin(starPhase * 2.8f + walkPhase * 0.3f) * (0.09f * unfurl);
+        float wScale = (isFemale ? 0.94f : 1.08f) * unfurl;
+
+        for (int side = -1; side <= 1; side += 2) {
+            float rootX = -r * 0.20f, rootY = side * r * 0.26f;
+            // Wing elbow joint & sharp outer wing-claw apex
+            float elbowX = -r * (0.58f + flap * 0.8f) * wScale, elbowY = side * r * (0.98f + flap) * wScale;
+            float tip1X  = -r * (0.86f + flap * 1.4f) * wScale, tip1Y  = side * r * (1.76f + flap * 1.2f) * wScale;
+            float tip2X  = -r * (1.36f + flap * 0.9f) * wScale, tip2Y  = side * r * (1.36f + flap * 0.8f) * wScale;
+            float tip3X  = -r * (1.42f + flap * 0.5f) * wScale, tip3Y  = side * r * (0.76f + flap * 0.4f) * wScale;
+            float innerX = -r * 0.72f * wScale,                 innerY = side * r * 0.26f * wScale;
+
+            // 2A. Scalloped Torn Crimson-Obsidian Wing Membrane
+            path.reset();
+            path.moveTo(rootX, rootY);
+            path.quadTo(elbowX + r * 0.14f, elbowY - side * r * 0.10f, tip1X, tip1Y);
+            path.quadTo((tip1X + tip2X) * 0.44f + r * 0.12f, (tip1Y + tip2Y) * 0.46f, tip2X, tip2Y); // Scallop 1
+            path.quadTo((tip2X + tip3X) * 0.45f + r * 0.16f, (tip2Y + tip3Y) * 0.48f, tip3X, tip3Y); // Scallop 2
+            path.quadTo((tip3X + innerX) * 0.48f + r * 0.14f, (tip3Y + innerY) * 0.48f, innerX, innerY); // Scallop 3
+            path.close();
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setAlpha(isSpaceMode ? 235 : 225);
+            paint.setShader(new LinearGradient(rootX, rootY, tip2X, tip1Y,
+                    new int[]{memDark, memMid, memGlow, memDark}, new float[]{0f, 0.45f, 0.78f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null); paint.setAlpha(255);
+
+            // Glowing molten veins inside the translucent leathery membrane
+            strokePaint.setColor(Color.argb((int) (145 * lavaPulse), 255, 64, 38));
+            strokePaint.setStrokeWidth(1.0f * dp);
+            canvas.drawLine(elbowX, elbowY, (tip1X + tip2X) * 0.5f, (tip1Y + tip2Y) * 0.5f, strokePaint);
+            canvas.drawLine(elbowX, elbowY, (tip2X + tip3X) * 0.5f, (tip2Y + tip3Y) * 0.5f, strokePaint);
+
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.3f * dp);
+            canvas.drawPath(path, strokePaint);
+
+            // 2B. Heavy Armored Wing Bone Struts & Finger Ribs
+            strokePaint.setColor(wingBoneDark); strokePaint.setStrokeWidth(3.4f * dp * unfurl);
+            canvas.drawLine(rootX, rootY, elbowX, elbowY, strokePaint);
+            canvas.drawLine(elbowX, elbowY, tip1X, tip1Y, strokePaint);
+            strokePaint.setColor(wingBoneLit); strokePaint.setStrokeWidth(1.5f * dp * unfurl);
+            canvas.drawLine(rootX, rootY, elbowX, elbowY, strokePaint);
+            canvas.drawLine(elbowX, elbowY, tip1X, tip1Y, strokePaint);
+
+            strokePaint.setColor(wingBoneDark); strokePaint.setStrokeWidth(2.0f * dp * unfurl);
+            canvas.drawLine(elbowX, elbowY, tip2X, tip2Y, strokePaint);
+            canvas.drawLine(elbowX, elbowY, tip3X, tip3Y, strokePaint);
+
+            // Sharp Bone Wing-Claw Spur jutting forward from the wing elbow!
+            path.reset();
+            path.moveTo(elbowX + r * 0.08f, elbowY - side * r * 0.06f);
+            path.lineTo(elbowX + r * 0.32f * wScale, elbowY + side * r * 0.16f * wScale);
+            path.lineTo(elbowX - r * 0.08f, elbowY + side * r * 0.10f);
+            path.close();
+            paint.setColor(0xFFE8D5BE); canvas.drawPath(path, paint);
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.0f * dp); canvas.drawPath(path, strokePaint);
+        }
+
+        // Space mode crimson-violet ion flare behind wings
+        if (isSpaceMode) {
+            float flame = r * (1.46f + 0.18f * (float) Math.sin(starPhase * 7f));
+            for (int side = -1; side <= 1; side += 2) {
+                float ny = side * r * 0.34f;
+                paint.setShader(new LinearGradient(-r * 0.65f, ny, -flame, ny, 0xFFFF2438, Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                path.reset(); path.moveTo(-r * 0.65f, ny - r * 0.12f); path.lineTo(-flame, ny); path.lineTo(-r * 0.65f, ny + r * 0.12f); path.close();
+                canvas.drawPath(path, paint);
+            }
+            paint.setShader(null); paint.setAlpha(255);
+        }
+    }
+
+    private void drawDemonForearmSpikes(Canvas canvas, float ex, float ey, float wx, float wy,
+                                        float armHalfW, float outerSide, int bracerCol, int boneCol, int outline) {
+        float dx = wx - ex, dy = wy - ey, len = Math.max(0.001f, (float) Math.hypot(dx, dy));
+        float ux = dx / len, uy = dy / len;
+        float nx = -uy * outerSide, ny = ux * outerSide;
+        float mx = ex + dx * 0.52f, my = ey + dy * 0.52f;
+
+        // Spiked obsidian forearm bracer band + outward bone blade spur
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setColor(bracerCol); strokePaint.setStrokeWidth(armHalfW * 1.45f);
+        canvas.drawLine(ex + dx * 0.34f, ey + dy * 0.34f, ex + dx * 0.68f, ey + dy * 0.68f, strokePaint);
+        strokePaint.setColor(0xFFFF3B4E); strokePaint.setAlpha(155); strokePaint.setStrokeWidth(1.1f * dp);
+        canvas.drawLine(ex + dx * 0.38f, ey + dy * 0.38f, ex + dx * 0.64f, ey + dy * 0.64f, strokePaint);
+        strokePaint.setAlpha(255);
+
+        path.reset();
+        path.moveTo(mx + nx * armHalfW * 0.72f + ux * armHalfW * 0.4f, my + ny * armHalfW * 0.72f + uy * armHalfW * 0.4f);
+        path.lineTo(mx + nx * armHalfW * 1.85f - ux * armHalfW * 0.55f, my + ny * armHalfW * 1.85f - uy * armHalfW * 0.55f);
+        path.lineTo(mx + nx * armHalfW * 0.72f - ux * armHalfW * 0.55f, my + ny * armHalfW * 0.72f - uy * armHalfW * 0.55f);
+        path.close();
+        paint.setStyle(Paint.Style.FILL); paint.setColor(boneCol); canvas.drawPath(path, paint);
+        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.0f * dp); canvas.drawPath(path, strokePaint);
+    }
+
+    private void drawDemonClawedHand(Canvas canvas, float hx, float hy, float angleDeg, float armHalfW,
+                                     int skinCol, int skinLit, int clawCol, int outline, boolean thumbOnBottom) {
+        canvas.save();
+        canvas.translate(hx, hy);
+        canvas.rotate(angleDeg);
+        float len = armHalfW * 1.15f, wid = armHalfW * 0.88f;
+
+        // Muscular crimson demonic palm
+        paint.setStyle(Paint.Style.FILL); paint.setAlpha(255);
+        paint.setShader(new RadialGradient(len * 0.15f, 0f, len, new int[]{skinLit, skinCol}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+        rect.set(-len * 0.35f, -wid * 0.82f, len * 0.55f, wid * 0.82f);
+        canvas.drawRoundRect(rect, wid * 0.65f, wid * 0.65f, paint);
+        paint.setShader(null);
+        strokePaint.setStyle(Paint.Style.STROKE); strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.0f * dp);
+        canvas.drawRoundRect(rect, wid * 0.65f, wid * 0.65f, strokePaint);
+
+        // 3 razor-sharp curved bone claws jutting from fingertips
+        paint.setColor(clawCol);
+        float[] cy = { -wid * 0.52f, 0f, wid * 0.52f };
+        for (float yOff : cy) {
+            path.reset();
+            path.moveTo(len * 0.42f, yOff - wid * 0.16f);
+            path.lineTo(len * 1.02f, yOff);
+            path.lineTo(len * 0.42f, yOff + wid * 0.16f);
+            path.close();
+            canvas.drawPath(path, paint);
+            canvas.drawPath(path, strokePaint);
+        }
         canvas.restore();
     }
 
     private void drawDwellerSpikedPauldrons(Canvas canvas, float r, float shoulderW, boolean isFemale,
-                                            int armorLit, int armorDark, int crimson, int outline) {
+                                            int armorLit, int armorDark, int boneLit, int glowRed, int outline) {
         paint.setAlpha(255);
         for (int side = -1; side <= 1; side += 2) {
             float sy = side * r * (isFemale ? 0.62f : 0.78f * shoulderW);
+
+            // Jagged multi-plated obsidian demonic shoulder armor
             path.reset();
-            path.moveTo(-r * 0.30f, sy - side * r * 0.16f);
-            path.quadTo(-r * 0.02f, sy + side * r * 0.36f, r * 0.28f, sy + side * r * 0.14f);
-            path.lineTo(r * 0.16f, sy - side * r * 0.14f);
+            path.moveTo(-r * 0.36f, sy - side * r * 0.18f);
+            path.lineTo(-r * 0.14f, sy + side * r * 0.36f);
+            path.lineTo(r * 0.14f, sy + side * r * 0.30f);
+            path.lineTo(r * 0.34f, sy + side * r * 0.08f);
+            path.lineTo(r * 0.12f, sy - side * r * 0.22f);
             path.close();
-            paint.setShader(new LinearGradient(-r * 0.28f, sy, r * 0.28f, sy + side * r * 0.30f, armorDark, armorLit, Shader.TileMode.CLAMP));
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(-r * 0.34f, sy - side * r * 0.18f, r * 0.32f, sy + side * r * 0.36f,
+                    armorDark, armorLit, Shader.TileMode.CLAMP));
             canvas.drawPath(path, paint); paint.setShader(null);
-            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.25f * dp); canvas.drawPath(path, strokePaint);
-            // Sharp outward crimson-tipped demonic shoulder spike
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.3f * dp); canvas.drawPath(path, strokePaint);
+
+            // Glowing molten crack seam across the shoulder plate
+            strokePaint.setColor(glowRed); strokePaint.setStrokeWidth(1.2f * dp);
+            canvas.drawLine(-r * 0.18f, sy + side * r * 0.04f, r * 0.16f, sy + side * r * 0.14f, strokePaint);
+
+            // Twin curved ivory-and-blood bone horn spikes erupting outward from each shoulder!
             path.reset();
-            path.moveTo(-r * 0.10f, sy + side * r * 0.18f);
-            path.lineTo(-r * 0.28f, sy + side * r * 0.48f);
-            path.lineTo(r * 0.08f, sy + side * r * 0.22f);
+            path.moveTo(-r * 0.16f, sy + side * r * 0.20f);
+            path.quadTo(-r * 0.34f, sy + side * r * 0.56f, -r * 0.50f, sy + side * r * 0.64f);
+            path.quadTo(-r * 0.16f, sy + side * r * 0.44f, r * 0.04f, sy + side * r * 0.24f);
             path.close();
-            paint.setColor(crimson); canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
+            paint.setShader(new LinearGradient(-r * 0.10f, sy + side * r * 0.22f, -r * 0.50f, sy + side * r * 0.64f,
+                    0xFF6B181E, boneLit, Shader.TileMode.CLAMP));
+            canvas.drawPath(path, paint); paint.setShader(null);
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.1f * dp); canvas.drawPath(path, strokePaint);
+
+            path.reset();
+            path.moveTo(r * 0.04f, sy + side * r * 0.20f);
+            path.quadTo(r * 0.12f, sy + side * r * 0.46f, r * 0.02f, sy + side * r * 0.54f);
+            path.quadTo(r * 0.20f, sy + side * r * 0.36f, r * 0.24f, sy + side * r * 0.16f);
+            path.close();
+            paint.setColor(boneLit); canvas.drawPath(path, paint); canvas.drawPath(path, strokePaint);
         }
     }
 
     private void drawDwellerDevilHeadAndHorns(Canvas canvas, float r, boolean isFemale,
                                               float hornGrow, float starPhase, boolean isSpaceMode) {
-        int outline    = 0xFF09040A;
-        int skinBase   = isFemale ? 0xFFC48A8A : 0xFF8C5454;
-        int skinLit    = isFemale ? 0xFFE6B0B0 : 0xFFB87878;
-        int skinShade  = isFemale ? 0xFF733E44 : 0xFF471E24;
-        float headR    = r * (isFemale ? 0.44f : 0.48f);
+        int outline    = 0xFF070206;
+        int skinBase   = isFemale ? 0xFF8C2A32 : 0xFF63161C;
+        int skinLit    = isFemale ? 0xFFC75058 : 0xFF9C292E;
+        int skinShade  = isFemale ? 0xFF3A0B12 : 0xFF240509;
+        float headR    = r * (isFemale ? 0.45f : 0.49f);
+        float eyePulse = 0.80f + 0.20f * (float) Math.sin(starPhase * 8.5f);
 
-        // 1. Deep shadow beneath devil head
-        paint.setShader(new RadialGradient(-headR * 0.16f, headR * 0.08f, headR * 1.32f,
-                new int[]{Color.argb(135, 6, 2, 8), Color.TRANSPARENT}, new float[]{0.35f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawCircle(-headR * 0.16f, headR * 0.08f, headR * 1.32f, paint);
+        // 1. Deep cast shadow beneath the terrifying devil head
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(new RadialGradient(-headR * 0.16f, headR * 0.08f, headR * 1.40f,
+                new int[]{Color.argb(155, 4, 1, 6), Color.TRANSPARENT}, new float[]{0.35f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawCircle(-headR * 0.16f, headR * 0.08f, headR * 1.40f, paint);
         paint.setShader(null); paint.setAlpha(255);
 
-        // 2. Sculpted Demonic Skull / Face
-        paint.setShader(new RadialGradient(headR * 0.26f, -headR * 0.16f, headR * 1.25f,
-                new int[]{skinLit, skinBase, skinShade}, new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawOval(-headR * 0.94f, -headR * 0.88f, headR * 1.02f, headR * 0.88f, paint);
-        paint.setShader(null);
-        strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.3f * dp);
-        canvas.drawOval(-headR * 0.94f, -headR * 0.88f, headR * 1.02f, headR * 0.88f, strokePaint);
+        // 2. Angular Predatory Demon Skull (Sharp Cheekbones, Heavy Brow & Tapered Snout — Not a Round Ball!)
+        path.reset();
+        path.moveTo(-headR * 0.96f, -headR * 0.44f);
+        path.cubicTo(-headR * 0.84f, -headR * 0.96f, headR * 0.08f, -headR * 0.98f, headR * 0.56f, -headR * 0.78f);
+        path.lineTo(headR * 0.88f, -headR * 0.44f); // Sharp demon cheekbone
+        path.quadTo(headR * 1.12f, 0f, headR * 0.88f, headR * 0.44f); // Predatory brow/jaw front
+        path.lineTo(headR * 0.56f, headR * 0.78f);
+        path.cubicTo(headR * 0.08f, headR * 0.98f, -headR * 0.84f, headR * 0.96f, -headR * 0.96f, headR * 0.44f);
+        path.quadTo(-headR * 1.06f, 0f, -headR * 0.96f, -headR * 0.44f);
+        path.close();
 
-        // 3. Blazing Menacing Glowing Crimson Devil Eyes
-        float eyeGlow = 0.82f + 0.18f * (float) Math.sin(starPhase * 8f);
+        paint.setShader(new RadialGradient(headR * 0.26f, -headR * 0.14f, headR * 1.25f,
+                new int[]{skinLit, skinBase, skinShade}, new float[]{0f, 0.54f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(path, paint); paint.setShader(null);
+        strokePaint.setStyle(Paint.Style.STROKE); strokePaint.setColor(outline); strokePaint.setStrokeWidth(1.4f * dp);
+        canvas.drawPath(path, strokePaint);
+
+        // Twin ivory-bone lower fangs/tusks jutting forward from the menacing jaw!
         for (int side = -1; side <= 1; side += 2) {
-            float ey = side * headR * 0.34f;
-            paint.setColor(Color.argb((int) (135 * eyeGlow), 255, 20, 36));
-            canvas.drawCircle(headR * 0.72f, ey, headR * 0.24f, paint);
-            paint.setColor(0xFFFF2438);
             path.reset();
-            path.moveTo(headR * 0.62f, ey - side * headR * 0.16f);
-            path.lineTo(headR * 0.88f, ey);
-            path.lineTo(headR * 0.64f, ey + side * headR * 0.12f);
+            path.moveTo(headR * 0.86f, side * headR * 0.18f);
+            path.lineTo(headR * 1.24f, side * headR * 0.24f);
+            path.lineTo(headR * 0.82f, side * headR * 0.34f);
+            path.close();
+            paint.setColor(0xFFFFF1D6); canvas.drawPath(path, paint);
+            strokePaint.setColor(outline); strokePaint.setStrokeWidth(0.95f * dp); canvas.drawPath(path, strokePaint);
+        }
+
+        // 3. Blazing Hellfire Demon Eyes with Trailing Flame Wisps + Burning Forehead Rune Crack
+        for (int side = -1; side <= 1; side += 2) {
+            float ey = side * headR * 0.36f;
+            // Intense fiery orange-red ocular glow halo
+            paint.setShader(new RadialGradient(headR * 0.74f, ey, headR * 0.34f,
+                    new int[]{Color.argb((int) (195 * eyePulse), 255, 68, 24), Color.TRANSPARENT},
+                    new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(headR * 0.74f, ey, headR * 0.34f, paint);
+            paint.setShader(null);
+
+            // Piercing angry slanted hellfire slit eye
+            paint.setColor(0xFFFF3B1F);
+            path.reset();
+            path.moveTo(headR * 0.62f, ey - side * headR * 0.19f);
+            path.lineTo(headR * 0.94f, ey - side * headR * 0.02f);
+            path.lineTo(headR * 0.66f, ey + side * headR * 0.12f);
             path.close();
             canvas.drawPath(path, paint);
-            paint.setColor(0xFFFFE4E6);
-            canvas.drawCircle(headR * 0.74f, ey, headR * 0.065f, paint);
+            // Blinding white-yellow hot pupil core
+            paint.setColor(0xFFFFF5B8);
+            canvas.drawCircle(headR * 0.76f, ey - side * headR * 0.03f, headR * 0.07f, paint);
+
+            // Trailing demonic fire-eye wisp flickering backward over temples
+            strokePaint.setColor(Color.argb((int) (195 * eyePulse), 255, 115, 24));
+            strokePaint.setStrokeWidth(1.5f * dp);
+            hlPath.reset();
+            hlPath.moveTo(headR * 0.68f, ey);
+            hlPath.quadTo(headR * 0.44f, ey + side * headR * 0.18f, headR * 0.24f, ey + side * headR * (0.28f + 0.08f * (float) Math.sin(starPhase * 9f + side)));
+            canvas.drawPath(hlPath, strokePaint);
         }
 
-        // 4. Demonic Dark Crimson-Black Hair Crown (Wild Swept Mane for Male / Sleek Demon Crown for Female)
+        // Burning third-eye abyssal forehead brand between the thick horn roots
+        paint.setColor(Color.argb((int) (235 * eyePulse), 255, 82, 28));
+        path.reset();
+        path.moveTo(headR * 0.88f, 0f); path.lineTo(headR * 0.64f, -headR * 0.09f);
+        path.lineTo(headR * 0.44f, 0f); path.lineTo(headR * 0.64f, headR * 0.09f); path.close();
+        canvas.drawPath(path, paint);
+        paint.setColor(0xFFFFF5B8); canvas.drawCircle(headR * 0.66f, 0f, headR * 0.045f, paint);
+
+        // 4. Smoldering Obsidian-and-Ember Demon Crown / Jagged Mane
         path.reset();
         path.moveTo(-headR * 1.02f, -headR * 0.42f);
-        path.cubicTo(-headR * 0.90f, -headR * 0.98f, headR * 0.10f, -headR * 0.96f, headR * 0.58f, -headR * 0.56f);
-        path.quadTo(headR * 0.72f, 0f, headR * 0.58f, headR * 0.56f);
-        path.cubicTo(headR * 0.10f, headR * 0.96f, -headR * 0.90f, headR * 0.98f, -headR * 1.02f, headR * 0.42f);
+        path.cubicTo(-headR * 0.90f, -headR * 0.96f, headR * 0.08f, -headR * 0.94f, headR * 0.50f, -headR * 0.56f);
+        path.quadTo(headR * 0.56f, 0f, headR * 0.50f, headR * 0.56f);
+        path.cubicTo(headR * 0.08f, headR * 0.94f, -headR * 0.90f, headR * 0.96f, -headR * 1.02f, headR * 0.42f);
         if (!isFemale) {
-            // Spiky swept-back dark demon mane locks for Male Dweller
-            path.lineTo(-headR * 1.38f, headR * 0.26f);
-            path.lineTo(-headR * 1.08f, 0f);
-            path.lineTo(-headR * 1.38f, -headR * 0.26f);
+            path.lineTo(-headR * 1.48f, headR * 0.34f);
+            path.lineTo(-headR * 1.12f, headR * 0.14f);
+            path.lineTo(-headR * 1.56f, 0f);
+            path.lineTo(-headR * 1.12f, -headR * 0.14f);
+            path.lineTo(-headR * 1.48f, -headR * 0.34f);
         }
         path.close();
-        paint.setShader(new RadialGradient(headR * 0.04f, -headR * 0.18f, headR * 1.20f,
-                new int[]{0xFF5C1524, 0xFF1F0A12, 0xFF0A0408}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        paint.setShader(new RadialGradient(headR * 0.02f, -headR * 0.16f, headR * 1.25f,
+                new int[]{0xFF450A14, 0xFF1A050A, 0xFF070205}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawPath(path, paint); paint.setShader(null);
-        strokePaint.setColor(0xFF991B1B); strokePaint.setAlpha(155); strokePaint.setStrokeWidth(1.0f * dp);
+        strokePaint.setColor(0xFFDC2626); strokePaint.setAlpha(155); strokePaint.setStrokeWidth(1.05f * dp);
         for (int i = -2; i <= 2; i++) {
-            canvas.drawLine(-headR * 0.85f, headR * (i * 0.26f), headR * 0.42f, headR * (i * 0.20f), strokePaint);
+            canvas.drawLine(-headR * 0.92f, headR * (i * 0.24f), headR * 0.36f, headR * (i * 0.18f), strokePaint);
         }
         strokePaint.setAlpha(255);
 
-        // 5. LARGE CURVED RIDGED DEVIL HORNS (Sweeping Dramatically Forward-Outward & Curving Back!)
+        // 5. COLOSSAL THICK RIDGED DEMON-LORD HORNS (Unchanged Massive Base, Curved Ribs & Razor Forward Hook)
         float hs = headR * hornGrow;
         for (int side = -1; side <= 1; side += 2) {
+            float bX = -headR * 0.34f,                bY = side * (headR * 0.56f);
+            float o1X = -headR * 0.36f - hs * 0.18f,  o1Y = side * (headR * 0.60f + hs * 1.16f);
+            float o2X = headR * 0.06f + hs * 0.40f,   o2Y = side * (headR * 0.64f + hs * 2.34f);
+            float tX  = headR * 0.56f + hs * 1.12f,   tY  = side * (headR * 0.42f + hs * 2.36f);
+            float i1X = headR * 0.46f + hs * 0.48f,   i1Y = side * (headR * 0.48f + hs * 1.98f);
+            float i2X = headR * 0.30f + hs * 0.06f,   i2Y = side * (headR * 0.40f + hs * 1.14f);
+            float aX  = headR * 0.50f,                aY  = side * (headR * 0.34f);
+
             path.reset();
-            // Thick demonic horn base emerging from temple/forehead
-            path.moveTo(headR * 0.36f, side * headR * 0.44f);
-            // Outer dramatic curve sweeping far out and curving sharply forward-hooked like a true Demon Lord
-            path.cubicTo(headR * 0.32f + hs * 0.62f, side * (headR * 0.48f + hs * 1.02f),
-                    headR * 0.02f + hs * 0.42f, side * (headR * 0.65f + hs * 1.62f),
-                    headR * 0.68f + hs * 0.58f, side * (headR * 0.52f + hs * 1.78f)); // Razor horn tip!
-            // Inner curve returning down to forehead skull base
-            path.cubicTo(headR * 0.18f + hs * 0.18f, side * (headR * 0.54f + hs * 1.24f),
-                    headR * 0.24f + hs * 0.22f, side * (headR * 0.46f + hs * 0.64f),
-                    headR * 0.06f, side * headR * 0.68f);
+            path.moveTo(bX - 2.0f * dp, bY + 2.5f * dp);
+            path.cubicTo(o1X - 2.0f * dp, o1Y + 2.5f * dp, o2X - 2.0f * dp, o2Y + 2.5f * dp, tX - 2.0f * dp, tY + 2.5f * dp);
+            path.cubicTo(i1X - 2.0f * dp, i1Y + 2.5f * dp, i2X - 2.0f * dp, i2Y + 2.5f * dp, aX - 2.0f * dp, aY + 2.5f * dp);
+            path.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.argb(115, 6, 2, 8));
+            canvas.drawPath(path, paint);
+
+            path.reset();
+            path.moveTo(bX, bY);
+            path.cubicTo(o1X, o1Y, o2X, o2Y, tX, tY);
+            path.cubicTo(i1X, i1Y, i2X, i2Y, aX, aY);
+            path.quadTo(headR * 0.08f, side * (headR * 0.42f), bX, bY);
             path.close();
 
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new LinearGradient(headR * 0.15f, side * headR * 0.50f,
-                    headR * 0.68f + hs * 0.55f, side * (headR * 0.52f + hs * 1.78f),
-                    new int[]{0xFF1F0D12, 0xFF5C242C, 0xFFB91C1C, 0xFFFFE4C4},
-                    new float[]{0f, 0.36f, 0.72f, 1f}, Shader.TileMode.CLAMP));
+            paint.setAlpha(255);
+            paint.setShader(new LinearGradient(bX, bY, tX, tY,
+                    new int[]{0xFF14090E, 0xFF3E1822, 0xFF881B24, 0xFFD96B43, 0xFFFFE7C7},
+                    new float[]{0f, 0.28f, 0.58f, 0.84f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawPath(path, paint); paint.setShader(null);
 
-            // Carved obsidian horn growth rings + subtle glowing crimson core vein
-            strokePaint.setColor(0xFF09040A); strokePaint.setStrokeWidth(1.25f * dp);
-            canvas.drawPath(path, strokePaint);
-            strokePaint.setColor(0xFFFF4D5A); strokePaint.setAlpha(180); strokePaint.setStrokeWidth(1.05f * dp);
+            for (int ring = 1; ring <= 5; ring++) {
+                float u = ring * 0.145f, mu = 1f - u;
+                float u2 = u * u, u3 = u2 * u, mu2 = mu * mu, mu3 = mu2 * mu;
+                float rx1 = mu3 * bX + 3f * mu2 * u * o1X + 3f * mu * u2 * o2X + u3 * tX;
+                float ry1 = mu3 * bY + 3f * mu2 * u * o1Y + 3f * mu * u2 * o2Y + u3 * tY;
+                float v = 1f - u, mv = u, v2 = v * v, v3 = v2 * v, mv2 = mv * mv, mv3 = mv2 * mv;
+                float rx2 = mv3 * tX + 3f * mv2 * v * i1X + 3f * mv * v2 * i2X + v3 * aX;
+                float ry2 = mv3 * tY + 3f * mv2 * v * i1Y + 3f * mv * v2 * i2Y + v3 * aY;
+
+                float midX = (rx1 + rx2) * 0.5f + hs * 0.10f;
+                float midY = (ry1 + ry2) * 0.5f + side * hs * 0.08f;
+                hlPath.reset();
+                hlPath.moveTo(rx1, ry1);
+                hlPath.quadTo(midX, midY, rx2, ry2);
+
+                strokePaint.setStyle(Paint.Style.STROKE);
+                strokePaint.setColor(0xFF0A0408); strokePaint.setAlpha(205);
+                strokePaint.setStrokeWidth((2.1f - ring * 0.22f) * dp);
+                canvas.drawPath(hlPath, strokePaint);
+
+                hlPath.offset(0.9f * dp, side * 0.8f * dp);
+                strokePaint.setColor(0xFFE2B89B); strokePaint.setAlpha(110);
+                strokePaint.setStrokeWidth(0.95f * dp);
+                canvas.drawPath(hlPath, strokePaint);
+            }
+
             hlPath.reset();
-            hlPath.moveTo(headR * 0.24f, side * headR * 0.58f);
-            hlPath.quadTo(headR * 0.36f + hs * 0.35f, side * (headR * 0.56f + hs * 1.10f),
-                    headR * 0.52f + hs * 0.42f, side * (headR * 0.54f + hs * 1.56f));
+            hlPath.moveTo(headR * 0.10f, side * headR * 0.48f);
+            hlPath.cubicTo(headR * 0.04f + hs * 0.05f, side * (headR * 0.54f + hs * 1.12f),
+                    headR * 0.30f + hs * 0.42f, side * (headR * 0.54f + hs * 2.02f),
+                    tX - hs * 0.14f, tY - side * hs * 0.08f);
+            strokePaint.setColor(0xFFFF3B4E); strokePaint.setAlpha(195);
+            strokePaint.setStrokeWidth(1.55f * dp);
+            canvas.drawPath(hlPath, strokePaint);
+
+            hlPath.reset();
+            hlPath.moveTo(o1X * 0.65f + bX * 0.35f, o1Y * 0.65f + bY * 0.35f);
+            hlPath.quadTo(o2X, o2Y, tX, tY);
+            strokePaint.setColor(0xFFFFE8D6); strokePaint.setAlpha(135);
+            strokePaint.setStrokeWidth(1.1f * dp);
             canvas.drawPath(hlPath, strokePaint);
             strokePaint.setAlpha(255);
+
+            strokePaint.setColor(0xFF09040A); strokePaint.setStrokeWidth(1.55f * dp);
+            canvas.drawPath(path, strokePaint);
+
+            strokePaint.setColor(0xFF2B1118); strokePaint.setStrokeWidth(2.6f * dp);
+            canvas.drawLine(bX, bY, aX, aY, strokePaint);
+            strokePaint.setColor(0xFF6B2B36); strokePaint.setStrokeWidth(1.0f * dp);
+            canvas.drawLine(bX + 0.8f * dp, bY, aX + 0.8f * dp, aY, strokePaint);
         }
 
-        // Translucent energy visor glint in Space mode
         if (isSpaceMode) {
             strokePaint.setColor(Color.argb(175, 255, 70, 90)); strokePaint.setStrokeWidth(1.6f * dp);
             canvas.drawArc(-headR * 0.96f, -headR * 0.92f, headR * 1.04f, headR * 0.92f, -55f, 110f, false, strokePaint);
         }
         paint.setAlpha(255); strokePaint.setAlpha(255);
     }
-
     private void drawDwellerDemonHair(Canvas canvas, HairPhysicsChain chain, float r, boolean isSpaceMode) {
         int colShadow = Color.argb(isSpaceMode ? 95 : 85, 8, 2, 10);
         int colDeep = 0xFF16050B, colMain = 0xFF4C0D1D, colShine = 0xFFDC2626;
